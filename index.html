@@ -654,7 +654,7 @@ select {
   cursor: pointer;
 }
 #mapSpotList {
-  max-height: 38vh; overflow-y: auto;
+  max-height: 38dvh; overflow-y: auto;
   background: var(--bg); border-top: 1px solid var(--border);
   flex-shrink: 0; scrollbar-width: none;
 }
@@ -1355,6 +1355,7 @@ input, textarea, select {
 
     <!-- ===== STEP 1 - find the place by name ===== -->
     <div id="addStep1">
+      <div class="sheet-body">
       <h2 id="addStep1Title">Add a spot</h2>
       <p class="sheet-hint">Search it by name and we'll fill in the address, area and category.</p>
       <div class="field">
@@ -1370,10 +1371,12 @@ input, textarea, select {
         <div id="nameResults" class="place-results"></div>
         <div id="addManualRow"></div>
       </div>
+      </div>
     </div>
 
     <!-- ===== STEP 2 - confirm and categorise ===== -->
     <div id="addStep2">
+      <div class="sheet-body">
       <h2 id="modalTitle">Add a spot</h2>
 
       <!-- the place that was picked in step 1 -->
@@ -1545,6 +1548,7 @@ input, textarea, select {
         <input type="hidden" id="mLng">
         <div id="pinStatus" style="font-size:0.74rem;color:#4caf78;margin-top:4px;display:none;">📍 Location pinned</div>
       </div>
+      </div>
 
       <div class="modal-btns" id="modalBtnsNormal">
         <button class="btn btn-secondary" onclick="closeModal()">Cancel</button>
@@ -1569,6 +1573,7 @@ input, textarea, select {
       </button>
     </div>
   </div>
+  <div class="drawer-body" id="drawerBody">
   <div class="filter-group">
     <h3>Status</h3>
     <div class="filter-grid" id="drawerStatusFilters"></div>
@@ -1590,10 +1595,14 @@ input, textarea, select {
     <h3>Rating</h3>
     <div class="filter-grid" id="drawerRatingFilters"></div>
   </div>
-  <div class="filter-group drawer-footer">
+  </div>
+  <div class="drawer-footer">
     <button class="text-btn drawer-clear" type="button" onclick="clearFilters()">
       <svg class="ui-icon"><use href="#i-filter"></use></svg>
-      Clear filters
+      Clear
+    </button>
+    <button class="drawer-apply" type="button" onclick="toggleFilterPanel(false)">
+      Show results<span id="drawerShowCount"></span>
     </button>
   </div>
 </aside>
@@ -2834,6 +2843,9 @@ function renderFilterDrawer() {
       drawerChip('5 stars', 'rating', '5', activeStar === 5, '#efc45a')
     ].join('');
   }
+
+  const showCount = document.getElementById('drawerShowCount');
+  if (showCount) showCount.textContent = ' (' + getFilteredList().length + ')';
 }
 
 function handleDrawerFilter(action, value) {
@@ -3058,6 +3070,8 @@ function showAddStep(step) {
   if (s2) s2.style.display = step === 2 ? '' : 'none';
   const sheet = document.getElementById('addSheet');
   if (sheet) sheet.scrollTop = 0;
+  const body = (step === 1 ? s1 : s2) && (step === 1 ? s1 : s2).querySelector('.sheet-body');
+  if (body) body.scrollTop = 0;
 }
 
 // The "Add manually" affordance sits below the results at all times, and takes
@@ -3302,6 +3316,47 @@ function pickCuisineChip(val) {
   if (!el) return;
   el.value = el.value.trim().toLowerCase() === String(val).toLowerCase() ? '' : val;
   renderCuisineChips();
+}
+
+// ---- ON-SCREEN KEYBOARD ----
+// The layout viewport doesn't shrink when the keyboard opens, so the sheet
+// would sit behind it. Publish the visual viewport's height and the keyboard
+// inset as CSS variables and let the sheet size itself off those.
+function syncViewportVars() {
+  const root = document.documentElement;
+  const vv = window.visualViewport;
+  if (!vv) {
+    root.style.setProperty('--vvh', window.innerHeight + 'px');
+    root.style.setProperty('--kb', '0px');
+    return;
+  }
+  const kb = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+  root.style.setProperty('--vvh', Math.round(vv.height) + 'px');
+  root.style.setProperty('--kb', kb + 'px');
+  document.body.classList.toggle('kb-open', kb > 80);
+}
+
+function wireViewportVars() {
+  const vv = window.visualViewport;
+  if (vv) {
+    vv.addEventListener('resize', syncViewportVars);
+    vv.addEventListener('scroll', syncViewportVars);
+  }
+  window.addEventListener('orientationchange', () => setTimeout(syncViewportVars, 250));
+  syncViewportVars();
+
+  // Once the keyboard animation has settled, bring the focused name field
+  // back into the middle of what's still visible.
+  ['addSearchInput', 'mName'].forEach(id => {
+    const el = document.getElementById(id);
+    if (!el || el.dataset.kbWired) return;
+    el.dataset.kbWired = 'true';
+    el.addEventListener('focus', () => {
+      setTimeout(() => {
+        try { el.scrollIntoView({ block: 'center' }); } catch(e) {}
+      }, 250);
+    });
+  });
 }
 
 // ---- BOTTOM SHEET DRAG HANDLE ----
@@ -5296,6 +5351,7 @@ window.addEventListener('popstate', () => {
 wireFilterDrawer();
 wireSwipe();
 wireSheetDrag();
+wireViewportVars();
 renderManualRow('idle');
 renderWhoDots();
 loadCustomCats();
@@ -8856,6 +8912,140 @@ header.topbar {
 .map-chip.on,
 .pick-chip.on {
   box-shadow: 0 0 16px color-mix(in srgb, var(--chip-color, var(--gold)) 24%, transparent);
+}
+
+/* ======================================================================
+   MOBILE LAYOUT FIXES
+   1. the add/edit sheet sits above the on-screen keyboard
+   2. the filter drawer's footer clears the bottom nav
+   ====================================================================== */
+
+/* --- 1. Add / edit sheet vs the keyboard --------------------------------
+   --vvh and --kb are published by syncViewportVars() from visualViewport.
+   The sheet is a flex column: grip, scrolling body, pinned button row. */
+.modal {
+  display: flex;
+  flex-direction: column;
+  bottom: var(--kb, 0px);
+  max-height: calc(var(--vvh, 100dvh) - 24px);
+  /* the body scrolls, not the sheet */
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.sheet-grip {
+  flex: 0 0 auto;
+  position: relative;
+  top: auto;
+}
+
+/* Each step fills the sheet and lays out its own body + footer */
+#addStep1,
+#addStep2 {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.sheet-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 6px;
+}
+
+/* Save / Cancel ride at the bottom of the sheet, above the keyboard */
+.modal-btns {
+  position: relative;
+  flex: 0 0 auto;
+  bottom: auto;
+}
+
+/* With the keyboard up there is far less room, so cap the results list
+   against the visible viewport and keep "Add manually" reachable. */
+.place-results {
+  max-height: min(260px, calc(var(--vvh, 100dvh) * 0.38));
+}
+
+body.kb-open .sheet-hint {
+  display: none;
+}
+
+/* --- 2. Filter drawer footer vs the bottom nav -------------------------- */
+.drawer {
+  z-index: 140;
+  display: flex;
+  flex-direction: column;
+  max-height: 100dvh;
+  padding: 22px 22px 0;
+  overflow: hidden;
+}
+
+.drawer-backdrop {
+  z-index: 130;
+}
+
+.drawer-head {
+  flex: 0 0 auto;
+}
+
+.drawer-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.drawer-footer {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0 -22px;
+  padding: 14px 22px calc(16px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--line);
+  background: rgba(18, 16, 12, 0.98);
+}
+
+.drawer-footer .drawer-clear {
+  width: auto;
+  flex: 0 0 auto;
+}
+
+.drawer-apply {
+  flex: 1 1 auto;
+  min-height: 46px;
+  padding: 0 18px;
+  border: 1px solid rgba(239, 196, 90, 0.5);
+  border-radius: var(--radius);
+  background: linear-gradient(180deg, #f1ca6c, #dcae3f);
+  color: #151006;
+  font-family: 'DM Sans', sans-serif;
+  font-size: 0.88rem !important;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 12px 30px rgba(239, 196, 90, 0.18);
+}
+
+/* Nothing floating may sit over an open sheet or drawer. Both are earlier
+   siblings of the nav and the FAB, so this needs no extra state. */
+#filterDrawer.open ~ .mobile-nav,
+#filterDrawer.open ~ .fab,
+#modal.open ~ .mobile-nav,
+#modal.open ~ .fab {
+  display: none !important;
+}
+
+/* Share feedback lands on top of the nav otherwise (showStatus sets its own
+   inline bottom, hence the !important). */
+@media (max-width: 760px) {
+  #statusMsg {
+    bottom: calc(84px + env(safe-area-inset-bottom, 0px)) !important;
+  }
 }
 </style>
 
