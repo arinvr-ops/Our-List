@@ -2107,16 +2107,17 @@ const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZ
 const GEOAPIFY_KEY = '80f6587f28e54f678fd3233329f98078';
 
 // ---- BASEMAP ----
-// CARTO Dark Matter. Heads up: CARTO's keyless basemap endpoint now stamps
-// every tile with an "API KEY REQUIRED" watermark. Paste a free CARTO key
-// (https://carto.com/basemaps/apikey) into CARTO_API_KEY to clear it.
-const CARTO_API_KEY = '';
-const DARK_TILE_URL = 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png' +
-  (CARTO_API_KEY ? '?api_key=' + CARTO_API_KEY : '');
-const DARK_TILE_OPTS = { subdomains: 'abcd', maxZoom: 20 };
+// Esri World Dark Gray Canvas: free, no API key, no watermark.
+// Note the ArcGIS tile order is {z}/{y}/{x}, not {z}/{x}/{y}.
+// Real tiles stop at zoom 16 (beyond that the service returns a "Map data not
+// yet available" placeholder), so cap maxNativeZoom and let Leaflet upscale.
+const DARK_TILE_URL =
+  'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}';
+const DARK_TILE_OPTS = { maxZoom: 19, maxNativeZoom: 16 };
 const DARK_TILE_ATTRIB =
-  '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors ' +
-  '&copy; <a href="https://carto.com/attributions">CARTO</a>';
+  'Tiles &copy; <a href="https://www.esri.com" target="_blank" rel="noopener">Esri</a> &mdash; ' +
+  'Esri, HERE, Garmin, &copy; ' +
+  '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors';
 
 async function sbFetch(method, path, body) {
   const res = await fetch(SUPABASE_URL + '/rest/v1/' + path, {
@@ -4894,6 +4895,43 @@ let mapInstance = null;
 let mapMarkers = [];
 let mapClusterGroup = null;
 
+// A truthy lat/lng is not a usable one: hand-entered rows carry '', 'n/a' and
+// other text that sails through `s.lat && s.lng` and then makes L.marker throw.
+function spotLatLng(s) {
+  if (!s) return null;
+  const lat = typeof s.lat === 'number' ? s.lat : parseFloat(s.lat);
+  const lng = typeof s.lng === 'number' ? s.lng : parseFloat(s.lng);
+  if (!isFinite(lat) || !isFinite(lng)) return null;
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+  return [lat, lng];
+}
+
+function hasValidCoords(s) { return spotLatLng(s) !== null; }
+
+// Clustered pins when the plugin is there, a plain layer group when it isn't,
+// so a blocked CDN costs us the clustering and nothing else.
+function makeMarkerGroup() {
+  if (typeof L.markerClusterGroup === 'function') {
+    return L.markerClusterGroup({
+      showCoverageOnHover: false,
+      spiderfyOnMaxZoom: true,
+      maxClusterRadius: 52,
+      iconCreateFunction: c => {
+        const n = c.getChildCount();
+        const size = n < 10 ? 36 : n < 50 ? 44 : 52;
+        return L.divIcon({
+          className: 'spot-cluster',
+          html: '<span>' + n + '</span>',
+          iconSize: [size, size],
+          iconAnchor: [size / 2, size / 2]
+        });
+      }
+    });
+  }
+  console.warn('Leaflet.markercluster unavailable - falling back to L.layerGroup');
+  return L.layerGroup();
+}
+
 let _mapAllSpots = [];
 // Second chip row under the map header: Bar, Italian, Coffee, and so on.
 let _mapSubCats = [];
@@ -4937,6 +4975,7 @@ function openMapView() {
 
   buildMapSubChips();
   filterMapSpots();
+  refreshMapSize();
 }
 
 function filterMapSpots() {
@@ -4954,9 +4993,9 @@ function filterMapSpots() {
     return true;
   });
   buildMapSubChips();
-  const pinned = filtered.filter(s => s.lat && s.lng);
+  const pinned = filtered.filter(hasValidCoords);
   document.getElementById('mapCount').textContent = pinned.length + ' pinned · ' + (filtered.length - pinned.length) + ' unpinned';
-  renderMapSpotList(pinned, filtered.filter(s => !s.lat || !s.lng));
+  renderMapSpotList(pinned, filtered.filter(sp => !hasValidCoords(sp)));
   initMap(filtered);
 }
 
@@ -5006,78 +5045,97 @@ function initMap(spots) {
   requestAnimationFrame(() => setTimeout(() => _renderLeafletMap(spots), 50));
 }
 
+// Leaflet only measures its container properly once it has a real size, so
+// every time the tab is revealed we re-measure a beat later.
+function refreshMapSize() {
+  setTimeout(() => {
+    if (!mapInstance) return;
+    try { mapInstance.invalidateSize(); } catch(e) { console.warn('invalidateSize failed:', e); }
+  }, 100);
+}
+
 function _renderLeafletMap(spots) {
   const container = document.getElementById('mapContainer');
-  if (!container || !container.offsetParent) return; // map view isn't visible - bail out safely
+  if (!container) return;
 
+  // Creating a map inside a hidden, zero-height box gives Leaflet nothing to
+  // measure - wait and build it when the tab is actually on screen.
+  const visible = !!container.offsetParent && container.getBoundingClientRect().height > 0;
+  if (!mapInstance && !visible) return;
+
+  const plottable = (spots || []).filter(hasValidCoords);
+  const unplottable = (spots || []).filter(sp => !hasValidCoords(sp));
+
+  // If something wiped the container from under Leaflet, drop the stale handle
+  // so we rebuild rather than throwing "Map container is already initialized".
+  if (mapInstance && !container.querySelector('.leaflet-map-pane')) {
+    try { mapInstance.remove(); } catch(e) {}
+    mapInstance = null;
+    mapClusterGroup = null;
+  }
+
+  if (!mapInstance) {
+    try {
+      if (container._leaflet_id) { container._leaflet_id = undefined; }
+      container.innerHTML = '';
+      mapInstance = L.map(container, { zoomControl: true }).setView([45.5051, -122.6750], 11);
+      L.tileLayer(DARK_TILE_URL,
+        Object.assign({ attribution: DARK_TILE_ATTRIB }, DARK_TILE_OPTS)).addTo(mapInstance);
+    } catch(e) {
+      console.error('Map could not be created:', e);
+      mapInstance = null;
+      return;
+    }
+  }
+  const map = mapInstance;
+
+  if (!mapClusterGroup) {
+    mapClusterGroup = makeMarkerGroup();
+    map.addLayer(mapClusterGroup);
+  }
+  try { mapClusterGroup.clearLayers(); } catch(e) {}
   mapMarkers = [];
-  container.innerHTML = '';
-  container.style.height = '100%';
 
-  // Only show spots with pinned coordinates
-  const pinned = spots.filter(s => s.lat && s.lng);
-  const unpinned = spots.filter(s => !s.lat || !s.lng);
+  // One bad row must never cost us the rest of the pins.
+  plottable.forEach((sp, i) => {
+    try {
+      const pos = spotLatLng(sp);
+      if (!pos) return;
+      const icon = L.divIcon({
+        className: '',
+        html: `<div style="width:16px;height:16px;border-radius:50%;background:${catColor(sp.cat)};border:2px solid #0f0e0d;box-shadow:0 2px 6px rgba(0,0,0,0.5);"></div>`,
+        iconSize: [16, 16], iconAnchor: [8, 8]
+      });
+      const marker = L.marker(pos, { icon }).bindPopup(mapPopupHtml(sp));
+      mapClusterGroup.addLayer(marker);
+      mapMarkers[i] = marker;
+    } catch(e) {
+      console.warn('Skipped pin for', sp && sp.name, e);
+    }
+  });
 
-  if (mapInstance) { mapInstance.remove(); mapInstance = null; }
-  mapClusterGroup = null;
-
-  const center = pinned.length ? [pinned[0].lat, pinned[0].lng] : [45.5051, -122.6750];
-  const map = L.map(container, { zoomControl: true }).setView(center, pinned.length ? 12 : 11);
-  mapInstance = map;
-
-  L.tileLayer(DARK_TILE_URL, Object.assign({ attribution: DARK_TILE_ATTRIB }, DARK_TILE_OPTS)).addTo(map);
-
-  if (pinned.length === 0) {
-    // Show message overlay on map
+  // "nothing pinned yet" note, added and removed without touching the map DOM
+  const oldNote = container.querySelector('.map-empty-note');
+  if (oldNote) oldNote.remove();
+  if (!plottable.length) {
     const div = document.createElement('div');
-    div.style.cssText = 'position:absolute;bottom:0;left:0;right:0;background:rgba(15,14,13,0.88);padding:14px 18px;text-align:center;font-size:0.82rem;color:#7a776e;z-index:1000;';
+    div.className = 'map-empty-note';
     div.textContent = 'Pin spots by searching their location in the edit modal to show them here.';
     container.appendChild(div);
   }
 
-  // Amber cluster bubbles; falls back to loose markers if the plugin is blocked.
-  const cluster = typeof L.markerClusterGroup === 'function'
-    ? L.markerClusterGroup({
-        showCoverageOnHover: false,
-        spiderfyOnMaxZoom: true,
-        maxClusterRadius: 52,
-        iconCreateFunction: c => {
-          const n = c.getChildCount();
-          const size = n < 10 ? 36 : n < 50 ? 44 : 52;
-          return L.divIcon({
-            className: 'spot-cluster',
-            html: '<span>' + n + '</span>',
-            iconSize: [size, size],
-            iconAnchor: [size / 2, size / 2]
-          });
-        }
-      })
-    : null;
-  mapClusterGroup = cluster;
-  if (cluster) map.addLayer(cluster);
-
-  pinned.forEach((s, i) => {
-    const icon = L.divIcon({
-      className: '',
-      html: `<div style="width:16px;height:16px;border-radius:50%;background:${catColor(s.cat)};border:2px solid #0f0e0d;box-shadow:0 2px 6px rgba(0,0,0,0.5);"></div>`,
-      iconSize: [16, 16], iconAnchor: [8, 8]
-    });
-    const marker = L.marker([s.lat, s.lng], { icon }).bindPopup(mapPopupHtml(s));
-    if (cluster) cluster.addLayer(marker); else marker.addTo(map);
-    mapMarkers[i] = marker;
-  });
-
-  // Fit map to all pinned spots
-  if (pinned.length > 1) {
-    const bounds = L.latLngBounds(pinned.map(s => [s.lat, s.lng]));
-    map.fitBounds(bounds, { padding: [40, 40] });
+  try {
+    if (plottable.length > 1) {
+      map.fitBounds(L.latLngBounds(plottable.map(spotLatLng)), { padding: [40, 40] });
+    } else if (plottable.length === 1) {
+      map.setView(spotLatLng(plottable[0]), 14);
+    }
+  } catch(e) {
+    console.warn('Could not fit the map to the pins:', e);
   }
 
-  // Container may not have had final layout dimensions at construction time
-  setTimeout(() => map.invalidateSize(), 0);
-
-  // Update spot list to show pinned vs unpinned
-  renderMapSpotList(pinned, unpinned);
+  refreshMapSize();
+  renderMapSpotList(plottable, unplottable);
 }
 
 // Pin popup: name, a tappable address, then Directions and Open.
@@ -9046,6 +9104,46 @@ body.kb-open .sheet-hint {
   #statusMsg {
     bottom: calc(84px + env(safe-area-inset-bottom, 0px)) !important;
   }
+}
+
+/* ======================================================================
+   MAP TAB
+   A zero-height container is the classic blank-Leaflet cause, so the map
+   gets an explicit height and a floor it can never shrink below; the spot
+   list underneath yields instead.
+   ====================================================================== */
+#mapContainer {
+  flex: 1 1 auto;
+  height: calc(100dvh - 84px);
+  min-height: 400px;
+  width: 100%;
+  position: relative;
+  overflow: hidden;
+  z-index: 0;
+}
+
+#mapSpotList {
+  flex: 0 1 auto;
+  max-height: min(38dvh, 260px);
+}
+
+/* Leaflet must own the stacking inside its own box */
+#mapContainer .leaflet-pane,
+#mapContainer .leaflet-control-container {
+  z-index: auto;
+}
+
+.map-empty-note {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 1000;
+  padding: 14px 18px;
+  background: rgba(15, 14, 13, 0.88);
+  color: var(--muted);
+  font-size: 0.82rem;
+  text-align: center;
 }
 </style>
 
