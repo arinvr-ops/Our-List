@@ -5078,7 +5078,20 @@ function _renderLeafletMap(spots) {
     try {
       if (container._leaflet_id) { container._leaflet_id = undefined; }
       container.innerHTML = '';
-      mapInstance = L.map(container, { zoomControl: true }).setView([45.5051, -122.6750], 11);
+      mapInstance = L.map(container, { zoomControl: true, closePopupOnClick: true })
+        .setView([45.5051, -122.6750], 11);
+      // Leaflet stops clicks inside a popup from bubbling, so the Open button
+      // is wired on the popup element as it opens rather than by delegation.
+      mapInstance.on('popupopen', ev => {
+        const el = ev.popup && ev.popup.getElement();
+        const btn = el && el.querySelector('[data-pop-open]');
+        if (!btn || btn.dataset.wired) return;
+        btn.dataset.wired = 'true';
+        btn.addEventListener('click', e => {
+          e.preventDefault();
+          openSpotFromMap(btn.dataset.popOpen);
+        });
+      });
       L.tileLayer(DARK_TILE_URL,
         Object.assign({ attribution: DARK_TILE_ATTRIB }, DARK_TILE_OPTS)).addTo(mapInstance);
     } catch(e) {
@@ -5106,7 +5119,15 @@ function _renderLeafletMap(spots) {
         html: `<div style="width:16px;height:16px;border-radius:50%;background:${catColor(sp.cat)};border:2px solid #0f0e0d;box-shadow:0 2px 6px rgba(0,0,0,0.5);"></div>`,
         iconSize: [16, 16], iconAnchor: [8, 8]
       });
-      const marker = L.marker(pos, { icon }).bindPopup(mapPopupHtml(sp));
+      const marker = L.marker(pos, { icon }).bindPopup(mapPopupHtml(sp), {
+        maxWidth: 290,
+        minWidth: 236,
+        closeButton: true,
+        // Leaflet's controls always paint above the popup pane, so pan the map
+        // to keep the card clear of the zoom buttons instead of fighting it.
+        autoPanPaddingTopLeft: [58, 20],
+        autoPanPaddingBottomRight: [20, 20]
+      });
       mapClusterGroup.addLayer(marker);
       mapMarkers[i] = marker;
     } catch(e) {
@@ -5138,55 +5159,93 @@ function _renderLeafletMap(spots) {
   renderMapSpotList(plottable, unplottable);
 }
 
-// Pin popup: name, a tappable address, then Directions and Open.
+// Pin popup: name, tappable address, tags, rating, status and two actions.
+// Every value goes through htmlText/htmlAttr, so quotes and ampersands in a
+// spot name cannot break the markup.
 function mapPopupHtml(s) {
-  const dirUrl = s.lat && s.lng
-    ? 'https://www.google.com/maps/dir/?api=1&destination=' + s.lat + ',' + s.lng
-    : s.location
-      ? 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(s.location)
-      : '';
-  const placeUrl = s.lat && s.lng
-    ? 'https://www.google.com/maps/search/?api=1&query=' + s.lat + ',' + s.lng
-    : s.location
-      ? 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(s.location)
-      : '';
-  const openUrl = s.link || placeUrl;
-  const addr = s.location || s.area || '';
-  return '<div class="map-pop" style="--pop-color:' + catColor(s.cat) + '">' +
-    '<div class="map-pop-cat">' + htmlText(catLabel(s.cat)) + '</div>' +
+  const color = catColor(s.cat);
+  const addr = String(s.location || s.area || '').trim();
+  const pos = spotLatLng(s);
+  // The brief asks for the address in both URLs; coordinates stand in when a
+  // spot has a pin but no written address.
+  const query = addr || (pos ? pos[0] + ',' + pos[1] : '');
+  const enc = encodeURIComponent(query);
+  const searchUrl = query ? 'https://www.google.com/maps/search/?api=1&query=' + enc : '';
+  const dirUrl = query ? 'https://www.google.com/maps/dir/?api=1&destination=' + enc : '';
+
+  const rating = parseInt(s.stars, 10) || 0;
+  const stars = rating
+    ? '<div class="map-pop-stars" aria-label="Rated ' + rating + ' out of 5">' +
+      [1, 2, 3, 4, 5].map(n => '<span' + (n <= rating ? ' class="on"' : '') + '>\u2605</span>').join('') +
+      '</div>'
+    : '';
+
+  const status = s.been
+    ? '<span class="map-pop-tag status been">Been</span>'
+    : s.want ? '<span class="map-pop-tag status want">Want to go</span>' : '';
+
+  const cuisine = s.cuisine && String(s.cuisine).toLowerCase() !== String(catLabel(s.cat)).toLowerCase()
+    ? '<span class="map-pop-tag cuisine">' + htmlText(s.cuisine) + '</span>'
+    : '';
+
+  const addrBlock = addr
+    ? (searchUrl
+        ? '<a class="map-pop-addr" href="' + htmlAttr(searchUrl) + '" target="_blank" rel="noopener">' +
+          '<svg class="ui-icon"><use href="#i-pin"></use></svg><span>' + htmlText(addr) + '</span></a>'
+        : '<span class="map-pop-addr static"><svg class="ui-icon"><use href="#i-pin"></use></svg>' +
+          '<span>' + htmlText(addr) + '</span></span>')
+    : '';
+
+  return '<div class="map-pop" style="--pop-color:' + htmlAttr(color) + '">' +
     '<div class="map-pop-name">' + htmlText(s.name) + '</div>' +
-    (addr
-      ? (placeUrl
-          ? '<a class="map-pop-addr" href="' + placeUrl + '" target="_blank" rel="noopener">' +
-            '<svg class="ui-icon"><use href="#i-pin"></use></svg><span>' + htmlText(addr) + '</span></a>'
-          : '<span class="map-pop-addr static"><svg class="ui-icon"><use href="#i-pin"></use></svg><span>' +
-            htmlText(addr) + '</span></span>')
-      : '') +
+    addrBlock +
+    '<div class="map-pop-tags">' +
+      '<span class="map-pop-tag cat">' + htmlText(catLabel(s.cat)) + '</span>' +
+      cuisine + status +
+    '</div>' +
+    stars +
     (s.note ? '<div class="map-pop-note">' + htmlText(s.note) + '</div>' : '') +
+    (s.link
+      ? '<a class="map-pop-site" href="' + htmlAttr(s.link) + '" target="_blank" rel="noopener">' +
+        '<svg class="ui-icon"><use href="#i-link"></use></svg>Website</a>'
+      : '') +
     '<div class="map-pop-btns">' +
       (dirUrl
-        ? '<a class="map-pop-btn primary" href="' + dirUrl + '" target="_blank" rel="noopener">' +
+        ? '<a class="map-pop-btn primary" href="' + htmlAttr(dirUrl) + '" target="_blank" rel="noopener">' +
           '<svg class="ui-icon"><use href="#i-map"></use></svg>Directions</a>'
         : '') +
-      (openUrl
-        ? '<a class="map-pop-btn" href="' + htmlAttr(openUrl) + '" target="_blank" rel="noopener">' +
-          '<svg class="ui-icon"><use href="#i-link"></use></svg>Open</a>'
-        : '') +
+      '<button class="map-pop-btn" type="button" data-pop-open="' + htmlAttr(String(s.id)) + '">' +
+        '<svg class="ui-icon"><use href="#i-edit"></use></svg>Open</button>' +
     '</div>' +
   '</div>';
+}
+
+// "Open" leaves the map and shows the same editor a list card opens. Closing
+// with fromPopstate=true skips history.back(), which would otherwise pop the
+// state openEdit is about to push and shut the modal again.
+function openSpotFromMap(id) {
+  const spot = db.spots.find(x => String(x.id) === String(id));
+  if (!spot) return;
+  closeMapView(true);
+  openEdit(spot.id);
 }
 
 function focusMarker(i) {
   if (!mapInstance || !mapMarkers[i]) return;
   const marker = mapMarkers[i];
-  mapInstance.panTo(marker.getLatLng());
-  mapInstance.setZoom(15);
-  // A clustered pin has to be unclustered before its popup can open.
+  const open = () => { try { marker.openPopup(); } catch(e) { console.warn('openPopup failed:', e); } };
+  // A clustered pin has to be unclustered before its popup can open;
+  // zoomToShowLayer does the panning and zooming itself.
   if (mapClusterGroup && typeof mapClusterGroup.zoomToShowLayer === 'function') {
-    mapClusterGroup.zoomToShowLayer(marker, () => marker.openPopup());
-  } else {
-    marker.openPopup();
+    try {
+      mapClusterGroup.zoomToShowLayer(marker, open);
+      return;
+    } catch(e) { console.warn('zoomToShowLayer failed:', e); }
   }
+  try {
+    mapInstance.setView(marker.getLatLng(), Math.max(mapInstance.getZoom() || 0, 15));
+  } catch(e) {}
+  setTimeout(open, 150);
 }
 
 // ---- SWIPE GESTURES ----
@@ -8690,44 +8749,88 @@ header.topbar {
   border: 0 !important;
 }
 
-/* pin popup */
+/* pin popup - overrides Leaflet's white default, tip and close button */
+.leaflet-popup {
+  margin-bottom: 18px;
+}
+
 .leaflet-popup-content-wrapper {
-  background: var(--panel-solid) !important;
-  border: 1px solid var(--line-strong) !important;
-  border-radius: 12px !important;
+  padding: 0 !important;
+  border: 1px solid #2a2720 !important;
+  border-radius: 18px !important;
+  background: #161410 !important;
+  color: #f2ede4 !important;
+  box-shadow: 0 20px 56px rgba(0, 0, 0, 0.66) !important;
+}
+
+.leaflet-popup-content {
+  margin: 0 !important;
+  width: auto !important;
+  min-width: 0;
+  font-family: 'DM Sans', sans-serif;
+  line-height: 1.4;
+}
+
+/* the tip is a rotated square - colour it and drop Leaflet's white shadow */
+.leaflet-popup-tip-container {
+  width: 22px;
+  height: 12px;
+  margin-top: -1px;
+}
+
+.leaflet-popup-tip {
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  margin: -8px auto 0;
+  border: 1px solid #2a2720 !important;
+  background: #161410 !important;
+  box-shadow: none !important;
+}
+
+.leaflet-container a.leaflet-popup-close-button {
+  top: 6px;
+  right: 6px;
+  width: 30px;
+  height: 30px;
+  padding: 0 !important;
+  border-radius: 999px;
+  color: #7a776e !important;
+  font: 700 18px/30px 'DM Sans', sans-serif;
+  text-align: center;
+  background: transparent;
+}
+
+.leaflet-container a.leaflet-popup-close-button:hover {
+  color: #f2ede4 !important;
+  background: rgba(255, 255, 255, 0.07);
 }
 
 .map-pop {
-  width: 228px;
-  padding: 13px 14px 12px;
-  border-left: 3px solid var(--pop-color, var(--gold));
-  border-radius: 10px;
-  font-family: 'DM Sans', sans-serif;
-  color: var(--text);
-}
-
-.map-pop-cat {
-  color: var(--pop-color, var(--gold));
-  font-size: 0.6rem;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  width: 236px;
+  max-width: 100%;
+  padding: 15px 16px 14px;
+  border-radius: 18px;
+  color: #f2ede4;
+  box-sizing: border-box;
 }
 
 .map-pop-name {
-  margin-top: 4px;
-  font-size: 1rem;
-  font-weight: 600;
-  line-height: 1.22;
+  padding-right: 26px;
+  color: #f2ede4;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
 }
 
 .map-pop-addr {
   display: flex;
   align-items: flex-start;
   gap: 6px;
-  margin-top: 7px;
-  color: var(--gold) !important;
-  font-size: 0.76rem;
+  margin-top: 8px;
+  color: #e8b84b !important;
+  font-size: 0.78rem;
   line-height: 1.35;
   text-decoration: none !important;
   -webkit-tap-highlight-color: transparent;
@@ -8740,61 +8843,148 @@ header.topbar {
   flex: 0 0 auto;
 }
 
-.map-pop-addr:hover {
+.map-pop-addr:hover,
+.map-pop-addr:active {
   text-decoration: underline !important;
   text-underline-offset: 3px;
 }
 
 .map-pop-addr.static {
-  color: var(--muted) !important;
+  color: #7a776e !important;
+}
+
+/* category + cuisine in the pin's own colour, status in its own */
+.map-pop-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 10px;
+}
+
+.map-pop-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border: 1px solid #2a2720;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+  color: #f2ede4;
+  font-size: 0.64rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.map-pop-tag.cat,
+.map-pop-tag.cuisine {
+  border-color: color-mix(in srgb, var(--pop-color, #e8b84b) 42%, transparent);
+  background: color-mix(in srgb, var(--pop-color, #e8b84b) 14%, transparent);
+  color: color-mix(in srgb, var(--pop-color, #e8b84b) 82%, white);
+}
+
+.map-pop-tag.status.been {
+  border-color: rgba(131, 201, 141, 0.4);
+  background: rgba(131, 201, 141, 0.12);
+  color: #83c98d;
+}
+
+.map-pop-tag.status.want {
+  border-color: rgba(232, 184, 75, 0.42);
+  background: rgba(232, 184, 75, 0.12);
+  color: #e8b84b;
+}
+
+.map-pop-stars {
+  display: flex;
+  gap: 2px;
+  margin-top: 9px;
+  font-size: 0.92rem;
+  line-height: 1;
+}
+
+.map-pop-stars span {
+  color: rgba(242, 237, 228, 0.18);
+}
+
+.map-pop-stars span.on {
+  color: #e8b84b;
+  text-shadow: 0 0 10px rgba(232, 184, 75, 0.3);
 }
 
 .map-pop-note {
-  margin-top: 7px;
-  color: var(--muted);
+  margin-top: 9px;
+  color: #9a9690;
   font-size: 0.76rem;
   line-height: 1.4;
 }
 
-.map-pop-btns {
-  display: flex;
-  gap: 7px;
-  margin-top: 12px;
-}
-
-.map-pop-btn {
-  flex: 1 1 0;
+.map-pop-site {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
   gap: 6px;
-  min-height: 34px;
-  padding: 0 10px;
-  border: 1px solid var(--line-strong);
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.045);
-  color: var(--soft) !important;
-  font-size: 0.74rem;
+  margin-top: 10px;
+  color: #e8b84b !important;
+  font-size: 0.78rem;
   font-weight: 600;
-  letter-spacing: 0.04em;
   text-decoration: none !important;
-  white-space: nowrap;
 }
 
-.map-pop-btn .ui-icon {
+.map-pop-site .ui-icon {
   width: 13px;
   height: 13px;
 }
 
-.map-pop-btn.primary {
-  border-color: rgba(239, 196, 90, 0.5);
-  background: linear-gradient(180deg, #f1ca6c, #dcae3f);
-  color: #151006 !important;
+.map-pop-site:hover {
+  text-decoration: underline !important;
+  text-underline-offset: 3px;
 }
 
-.leaflet-container a.leaflet-popup-close-button {
-  color: var(--muted) !important;
-  padding: 8px 8px 0 0 !important;
+.map-pop-btns {
+  display: flex;
+  gap: 8px;
+  margin-top: 13px;
+}
+
+.map-pop-btn {
+  flex: 1 1 0;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 10px;
+  border: 1px solid #2a2720;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.045);
+  color: #f2ede4 !important;
+  font-family: 'DM Sans', sans-serif;
+  font-size: 0.8rem !important;
+  font-weight: 600;
+  text-decoration: none !important;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.map-pop-btn .ui-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.map-pop-btn.primary {
+  border-color: #e8b84b;
+  background: #e8b84b;
+  color: #161410 !important;
+}
+
+.map-pop-btn.primary:hover {
+  background: #f0c661;
+}
+
+.map-pop-btn:not(.primary):hover {
+  border-color: #e8b84b;
+  color: #e8b84b !important;
 }
 
 .leaflet-control-attribution {
@@ -9127,11 +9317,6 @@ body.kb-open .sheet-hint {
   max-height: min(38dvh, 260px);
 }
 
-/* Leaflet must own the stacking inside its own box */
-#mapContainer .leaflet-pane,
-#mapContainer .leaflet-control-container {
-  z-index: auto;
-}
 
 .map-empty-note {
   position: absolute;
