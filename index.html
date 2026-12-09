@@ -4,9 +4,21 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content">
 <title>Our List</title>
+<meta name="description" content="Portland &amp; beyond - every spot we want to try.">
+<meta name="theme-color" content="#0c0b09">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="icon" type="image/png" sizes="512x512" href="icon-512.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Our List">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="mobile-web-app-capable" content="yes">
 <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=DM+Sans:ital,wght@0,300;0,400;0,500;1,300&family=Playfair+Display:wght@400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css"/>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
 <style>
 html, body {
   margin: 0;
@@ -625,7 +637,7 @@ select {
 .leaflet-popup-content { margin: 0 !important; }
 .leaflet-popup-tip { background: #161410 !important; }
 .leaflet-container { background: #0c0b09 !important; font-family: 'DM Sans', sans-serif !important; }
-.leaflet-tile { filter: brightness(0.7) saturate(0.3) !important; }
+.leaflet-tile { filter: none; }
 #mapHeader {
   display: flex; align-items: center; gap: 10px;
   padding: 12px 16px; background: var(--card);
@@ -1022,6 +1034,14 @@ input, textarea, select {
   <span style="color:#7a776e;font-size:0.82rem;letter-spacing:1px;text-transform:uppercase;">Loading your list...</span>
 </div>
 <div id="statusMsg" style="display:none;position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#1a1916;border:1px solid #2e2c28;border-radius:8px;padding:8px 18px;font-size:0.8rem;z-index:500;white-space:nowrap;"></div>
+<div id="undoToast" class="undo-toast" role="status" aria-live="polite">
+  <span id="undoToastText">Done.</span>
+  <button class="undo-btn" type="button" onclick="runUndo()">Undo</button>
+</div>
+<div id="syncBanner" class="sync-banner" role="status" aria-live="polite" onclick="hideSyncBanner()">
+  <span class="sync-dot"></span>
+  <span id="syncBannerText"></span>
+</div>
 <style>
 html, body {
   margin: 0;
@@ -1048,6 +1068,10 @@ input, textarea, select {
   <div class="header-inner">
     <h1>Our List</h1>
     <span class="sub">Portland &amp; Beyond</span>
+    <div class="who-dots" id="whoDots">
+      <button class="who-dot" type="button" data-who="arin" onclick="setWho('arin')" title="Arin">A</button>
+      <button class="who-dot" type="button" data-who="kaylee" onclick="setWho('kaylee')" title="Kaylee">K</button>
+    </div>
   </div>
   <div class="header-actions">
     <button class="premium-icon-btn" onclick="openMapView()" title="Map">
@@ -1155,13 +1179,34 @@ input, textarea, select {
 
 <div class="content">
   <main class="main-column">
+    <!-- Mobile: front-runner + spin collapsed into one slim strip -->
+    <section class="tonight-strip" id="tonightStrip" aria-label="Tonight's pick">
+      <div class="strip-main">
+        <div class="strip-label">Tonight's pick</div>
+        <div class="strip-name" id="stripName">Our List</div>
+        <a class="strip-address" id="stripAddress" href="#" target="_blank" rel="noopener">
+          <svg class="ui-icon"><use href="#i-pin"></use></svg>
+          <span></span>
+        </a>
+      </div>
+      <div class="strip-actions">
+        <button class="strip-edit" id="stripEditBtn" type="button" title="Edit">
+          <svg class="ui-icon"><use href="#i-edit"></use></svg>
+        </button>
+        <button class="strip-spin" type="button" onclick="openRandom()">
+          <svg class="ui-icon"><use href="#i-dice"></use></svg>
+          Spin
+        </button>
+      </div>
+    </section>
+
     <section class="feature-grid" aria-label="Featured spots">
       <article class="feature-card" id="featureCard">
         <div class="feature-copy">
           <div>
             <div class="eyebrow"><span class="dot"></span><span id="featureEyebrow">Tonight's front-runner</span></div>
             <h2 id="featureName">Our List</h2>
-            <p id="featureNote">Loading your saved spots...</p>
+            <p id="featureNote"></p>
             <div class="feature-meta" id="featureMeta"></div>
             <a class="card-location-link" id="featureAddress" href="#" target="_blank" rel="noopener" style="display:none;margin-top:10px;">
               <svg class="ui-icon"><use href="#i-pin"></use></svg>
@@ -1201,6 +1246,8 @@ input, textarea, select {
         </div>
       </aside>
     </section>
+
+    <div class="stats-strip" id="statsStrip" aria-label="List stats"></div>
 
     <section class="spots-section">
       <div class="section-head">
@@ -1256,6 +1303,7 @@ input, textarea, select {
     </div>
     <button class="map-close-btn" onclick="closeMapView()">✕</button>
   </div>
+  <div id="mapSubChips" class="map-sub-chips"></div>
   <div style="padding:4px 12px;font-size:0.72rem;color:var(--muted);" id="mapCount"></div>
   <div id="mapContainer"></div>
   <div id="mapSpotList"></div>
@@ -1273,6 +1321,7 @@ input, textarea, select {
       <button onclick="setBeenDecision(false)" style="flex:1;padding:12px;border-radius:8px;background:#2a0f0f;border:1px solid #8a2a2a;color:#e87a4a;font-family:'DM Sans',sans-serif;font-size:0.88rem;font-weight:600;cursor:pointer;">One &amp; Done</button>
     </div>
     <button onclick="setBeenDecision(null)" style="width:100%;padding:9px;border-radius:8px;background:none;border:1px solid var(--border);color:var(--muted);font-family:'DM Sans',sans-serif;font-size:0.82rem;cursor:pointer;">Decide later</button>
+    <button id="beenSkipBtn" class="been-skip-link" type="button" onclick="skipBeenRating()">Skip, I will rate it later</button>
   </div>
 </div>
 
@@ -1299,139 +1348,213 @@ input, textarea, select {
 
 <!-- Add/Edit modal -->
 <div class="overlay" id="modal">
-  <div class="modal">
-    <div class="modal-handle"></div>
-    <h2 id="modalTitle">Add a spot</h2>
-    <div class="field">
-      <label>Name</label>
-      <input type="text" id="mName" placeholder="Name or search a place..." autocomplete="off" autocorrect="off" oninput="searchPlaceFromName(this.value)" onblur="setTimeout(()=>{const nr=document.getElementById('nameResults');if(nr)nr.style.display='none';},200)">
-      <div id="nameResults" style="display:none;background:#222018;border:1px solid var(--accent);border-radius:0 0 8px 8px;max-height:200px;overflow-y:auto;width:100%;margin-top:-1px;"></div>
+  <div class="modal" id="addSheet">
+    <div class="sheet-grip" id="sheetGrip" aria-hidden="true">
+      <div class="modal-handle"></div>
     </div>
-    <div class="field">
-      <label>Category</label>
-      <div class="ac-wrap">
-        <input type="text" id="mCategory" placeholder="e.g. Food, Activities, Hikes..." autocomplete="off" autocorrect="off"
-          oninput="onCategoryInput(this)" onfocus="acShow(this,'topcategory')" onblur="acBlur()">
-        <div class="ac-list" id="acCategory"></div>
+
+    <!-- ===== STEP 1 - find the place by name ===== -->
+    <div id="addStep1">
+      <h2 id="addStep1Title">Add a spot</h2>
+      <p class="sheet-hint">Search it by name and we'll fill in the address, area and category.</p>
+      <div class="field">
+        <label for="addSearchInput">Name</label>
+        <div class="sheet-search">
+          <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>
+          </svg>
+          <input type="text" id="addSearchInput" placeholder="e.g. Jacqueline, Bluto's..."
+            autocomplete="off" autocorrect="off" oninput="searchPlaceFromName(this.value)">
+          <button class="sheet-search-clear" type="button" id="addSearchClear" onclick="clearAddSearch()" title="Clear">✕</button>
+        </div>
+        <div id="nameResults" class="place-results"></div>
+        <div id="addManualRow"></div>
       </div>
     </div>
-    <div class="field" id="subCatField" style="display:none">
-      <label>Sub-category</label>
-      <div class="ac-wrap">
-        <input type="text" id="mSubCat" placeholder="e.g. Asian, Italian, Brunch..." autocomplete="off" autocorrect="off"
-          oninput="acShow(this,'subcategory')" onfocus="acShow(this,'subcategory')" onblur="acBlur()">
-        <div class="ac-list" id="acSubCat"></div>
+
+    <!-- ===== STEP 2 - confirm and categorise ===== -->
+    <div id="addStep2">
+      <h2 id="modalTitle">Add a spot</h2>
+
+      <!-- the place that was picked in step 1 -->
+      <div class="picked-card" id="pickedCard">
+        <div class="picked-check"><svg class="ui-icon"><use href="#i-check"></use></svg></div>
+        <div class="picked-body">
+          <div class="picked-name" id="pickedName"></div>
+          <a class="picked-addr" id="pickedAddr" href="#" target="_blank" rel="noopener"></a>
+          <div class="picked-chips" id="pickedChips"></div>
+        </div>
+        <button class="picked-edit" type="button" id="pickedEditBtn" onclick="revealManualFields()" title="Edit name or address">
+          <svg class="ui-icon"><use href="#i-edit"></use></svg>
+        </button>
       </div>
-    </div>
-    <div class="field">
-      <label>Type / cuisine <span style="color:var(--muted);font-size:0.65rem;text-transform:none;letter-spacing:0">(optional - e.g. Vietnamese, Burgers...)</span></label>
-      <div class="ac-wrap">
-        <input type="text" id="mCuisine" placeholder="e.g. Vietnamese, Burgers, Sushi..." autocomplete="off" autocorrect="off"
-          oninput="acShow(this,'cuisine')" onfocus="acShow(this,'cuisine')" onblur="acBlur()">
-        <div class="ac-list" id="acCuisine"></div>
-      </div>
-    </div>
-    <div class="field">
-      <label>Location / neighborhood</label>
-      <div class="ac-wrap">
-        <input type="text" id="mLocation" placeholder="e.g. NE Portland, Lake Oswego..." autocomplete="off" autocorrect="off"
-          oninput="acShow(this,'location')" onfocus="acShow(this,'location')" onblur="acBlur()">
-        <div class="ac-list" id="acLocation"></div>
-      </div>
-    </div>
-    <div class="field">
-      <label>Area <span style="color:var(--muted);font-size:0.65rem;text-transform:none;letter-spacing:0">(suburb/neighborhood for filtering)</span></label>
-      <div class="ac-wrap">
-        <input type="text" id="mArea" placeholder="e.g. Beaverton, SE Portland, Pearl District..." 
-          autocomplete="off" autocorrect="off" list="areaList">
-        <datalist id="areaList"></datalist>
-      </div>
-    </div>
-    <div class="field">
-      <label>Pin on map <span style="color:var(--muted);font-size:0.65rem;text-transform:none;letter-spacing:0">(search for exact location)</span></label>
-      <div style="position:relative;">
-        <input type="text" id="mPlaceSearch" placeholder="Search place name, e.g. Jacqueline Portland..." autocomplete="off" autocorrect="off"
-          style="padding:9px 11px;width:100%;box-sizing:border-box;" oninput="searchPlace(this.value)" onfocus="const nr=document.getElementById('nameResults');if(nr)nr.style.display='none';" onfocus="const nr=document.getElementById('nameResults');if(nr)nr.style.display='none';">
-        <div id="placeResults" style="display:none;background:#222018;border:1px solid var(--accent);border-radius:0 0 8px 8px;max-height:200px;overflow-y:auto;margin-top:-2px;width:100%;"></div>
-      </div>
-      <div id="miniMapWrap" style="display:none;border-radius:8px;overflow:hidden;height:160px;margin-top:4px;position:relative;width:100%;max-width:100%;">
-        <div id="miniMap" style="width:100%;height:100%;"></div>
-        <div style="position:absolute;bottom:6px;right:6px;background:rgba(15,14,13,0.8);padding:4px 8px;border-radius:4px;font-size:0.7rem;color:var(--muted);" id="miniMapLabel">Drag pin to adjust</div>
-      </div>
-      <input type="hidden" id="mLat">
-      <input type="hidden" id="mLng">
-      <div id="pinStatus" style="font-size:0.74rem;color:#4caf78;margin-top:4px;display:none;">📍 Location pinned</div>
-    </div>
-    <div class="field">
-      <label>Note</label>
-      <input type="text" id="mNote" placeholder="e.g. happy hour 5-6, cash only...">
-    </div>
-    <div class="field">
-      <label>Link <span style="color:var(--muted);font-size:0.65rem;text-transform:none;letter-spacing:0">(Instagram, Maps, website...)</span></label>
-      <input type="url" id="mLink" placeholder="https://..." autocomplete="off">
-    </div>
-    <div class="field">
-      <label>Photo</label>
-      <div id="photoPreviewWrap" style="display:none;margin-bottom:8px;position:relative;">
-        <img id="photoPreview" style="width:100%;height:140px;object-fit:cover;border-radius:8px;display:block;">
-        <button onclick="removePhoto()" style="position:absolute;top:6px;right:6px;background:rgba(0,0,0,0.7);border:none;color:#fff;border-radius:50%;width:26px;height:26px;cursor:pointer;font-size:0.8rem;line-height:1;">✕</button>
-      </div>
-      <input type="hidden" id="mPhoto">
-      <label for="photoFileInput" id="photoUploadBtn" style="display:flex;align-items:center;justify-content:center;gap:8px;padding:10px;border:1px dashed var(--border);border-radius:8px;cursor:pointer;color:var(--muted);font-size:0.82rem;transition:all 0.15s;">
-        📷 Tap to add photo from camera roll
-      </label>
-      <input type="file" id="photoFileInput" accept="image/*" style="display:none;" onchange="handlePhotoCrop(this)">
-      <div id="photoUploadStatus" style="font-size:0.76rem;color:var(--muted);margin-top:4px;display:none;"></div>
-      <div id="cropWrap" style="display:none;margin-top:8px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;">
-          <div style="font-size:0.7rem;color:var(--muted);text-transform:uppercase;letter-spacing:1px;">Drag · Pinch to zoom</div>
-          <div style="display:flex;align-items:center;gap:6px;">
-            <span style="font-size:0.7rem;color:var(--muted);">🔍</span>
-            <input type="range" id="zoomSlider" min="1" max="100" value="25"
-              style="width:80px;accent-color:var(--accent);"
-              oninput="sliderZoom(this.value)">
+
+      <!-- typed by hand, or revealed to correct a picked place -->
+      <div id="manualFields">
+        <div class="field">
+          <label for="mName">Name</label>
+          <input type="text" id="mName" placeholder="What's it called?" autocomplete="off" autocorrect="off">
+        </div>
+        <div class="field">
+          <label for="mLocation">Address</label>
+          <div class="ac-wrap">
+            <input type="text" id="mLocation" placeholder="e.g. 2039 SE Clinton St, Portland" autocomplete="off" autocorrect="off"
+              oninput="acShow(this,'location')" onfocus="acShow(this,'location')" onblur="acBlur()">
+            <div class="ac-list" id="acLocation"></div>
+          </div>
+          <div class="field-hint">Free text - it saves fine even if we can't find it on a map.</div>
+        </div>
+        <div class="field">
+          <label for="mLink">Link</label>
+          <div class="input-with-btn">
+            <input type="url" id="mLink" placeholder="https://..." autocomplete="off">
+            <button class="paste-btn" type="button" onclick="pasteLink()">Paste</button>
           </div>
         </div>
-        <div id="cropFrame" style="width:100%;height:150px;border-radius:8px;overflow:hidden;position:relative;background:#0f0e0d;touch-action:none;user-select:none;">
-          <img id="cropImg" draggable="false" style="position:absolute;top:0;left:0;will-change:transform;">
+        <button class="pin-toggle" type="button" id="setPinBtn" onclick="togglePinBlock()">
+          <svg class="ui-icon"><use href="#i-pin"></use></svg>
+          <span>Set pin on map</span>
+          <span class="pin-toggle-note">optional</span>
+        </button>
+      </div>
+
+      <!-- category -->
+      <div class="field">
+        <label>Category</label>
+        <div class="chip-picker" id="catChipRow"></div>
+        <div class="chip-picker chip-picker-sub" id="subCatChipRow"></div>
+      </div>
+
+      <!-- cuisine -->
+      <div class="field" id="cuisineChipField">
+        <label>Cuisine <span class="label-note">(optional)</span></label>
+        <div class="chip-picker" id="cuisineChipRow"></div>
+      </div>
+
+      <!-- everything else, folded away -->
+      <button class="more-toggle" type="button" id="moreDetailsBtn" onclick="toggleMoreDetails()"
+        aria-expanded="false" aria-controls="moreDetails">
+        <span>More details</span>
+        <svg class="more-caret" width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M2 4l4 4 4-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      </button>
+      <div id="moreDetails" class="more-details">
+        <div class="field">
+          <label>Category <span class="label-note">(type your own)</span></label>
+          <div class="ac-wrap">
+            <input type="text" id="mCategory" placeholder="e.g. Food, Activities, Hikes..." autocomplete="off" autocorrect="off"
+              oninput="onCategoryInput(this)" onfocus="acShow(this,'topcategory')" onblur="acBlur()">
+            <div class="ac-list" id="acCategory"></div>
+          </div>
         </div>
-        <div style="font-size:0.7rem;color:var(--muted);margin:6px 0 3px;text-transform:uppercase;letter-spacing:1px;">How it looks on the card</div>
-        <div style="width:100%;height:110px;border-radius:8px;overflow:hidden;background:#0f0e0d;">
-          <canvas id="cropPreviewCanvas" style="width:100%;height:100%;display:block;"></canvas>
+        <div class="field" id="subCatField" style="display:none">
+          <label>Sub-category</label>
+          <div class="ac-wrap">
+            <input type="text" id="mSubCat" placeholder="e.g. Asian, Italian, Brunch..." autocomplete="off" autocorrect="off"
+              oninput="acShow(this,'subcategory')" onfocus="acShow(this,'subcategory')" onblur="acBlur()">
+            <div class="ac-list" id="acSubCat"></div>
+          </div>
         </div>
-        <div style="display:flex;gap:8px;margin-top:10px;">
-          <button onclick="cancelCrop()" style="flex:1;padding:10px;border-radius:7px;background:var(--tag-bg);border:1px solid var(--border);color:var(--muted);font-family:'DM Sans',sans-serif;font-size:0.84rem;cursor:pointer;">Cancel</button>
-          <button onclick="confirmCrop()" id="confirmCropBtn" style="flex:1;padding:10px;border-radius:7px;background:var(--accent);border:none;color:#0f0e0d;font-family:'DM Sans',sans-serif;font-size:0.84rem;font-weight:600;cursor:pointer;">Use photo</button>
+        <div class="field">
+          <label>Type / cuisine <span class="label-note">(e.g. Vietnamese, Burgers...)</span></label>
+          <div class="ac-wrap">
+            <input type="text" id="mCuisine" placeholder="e.g. Vietnamese, Burgers, Sushi..." autocomplete="off" autocorrect="off"
+              oninput="acShow(this,'cuisine')" onfocus="acShow(this,'cuisine')" onblur="acBlur()">
+            <div class="ac-list" id="acCuisine"></div>
+          </div>
+        </div>
+        <div class="field">
+          <label>Area <span class="label-note">(suburb/neighborhood for filtering)</span></label>
+          <div class="ac-wrap">
+            <input type="text" id="mArea" placeholder="e.g. Beaverton, SE Portland, Pearl District..."
+              autocomplete="off" autocorrect="off" list="areaList">
+            <datalist id="areaList"></datalist>
+          </div>
+        </div>
+        <div class="field">
+          <label>Note</label>
+          <input type="text" id="mNote" placeholder="e.g. happy hour 5-6, cash only...">
+        </div>
+        <div class="field">
+          <label>Photo</label>
+          <div id="photoPreviewWrap" style="display:none;margin-bottom:8px;position:relative;">
+            <img id="photoPreview" style="width:100%;height:140px;object-fit:cover;border-radius:8px;display:block;">
+            <button onclick="removePhoto()" style="position:absolute;top:6px;right:6px;background:rgba(0,0,0,0.7);border:none;color:#fff;border-radius:50%;width:26px;height:26px;cursor:pointer;font-size:0.8rem;line-height:1;">✕</button>
+          </div>
+          <input type="hidden" id="mPhoto">
+          <label for="photoFileInput" id="photoUploadBtn" style="display:flex;align-items:center;justify-content:center;gap:8px;padding:10px;border:1px dashed var(--border);border-radius:8px;cursor:pointer;color:var(--muted);font-size:0.82rem;transition:all 0.15s;">
+            📷 Tap to add photo from camera roll
+          </label>
+          <input type="file" id="photoFileInput" accept="image/*" style="display:none;" onchange="handlePhotoCrop(this)">
+          <div id="photoUploadStatus" style="font-size:0.76rem;color:var(--muted);margin-top:4px;display:none;"></div>
+          <div id="cropWrap" style="display:none;margin-top:8px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;">
+              <div style="font-size:0.7rem;color:var(--muted);text-transform:uppercase;letter-spacing:1px;">Drag · Pinch to zoom</div>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <span style="font-size:0.7rem;color:var(--muted);">🔍</span>
+                <input type="range" id="zoomSlider" min="1" max="100" value="25"
+                  style="width:80px;accent-color:var(--accent);"
+                  oninput="sliderZoom(this.value)">
+              </div>
+            </div>
+            <div id="cropFrame" style="width:100%;height:150px;border-radius:8px;overflow:hidden;position:relative;background:#0f0e0d;touch-action:none;user-select:none;">
+              <img id="cropImg" draggable="false" style="position:absolute;top:0;left:0;will-change:transform;">
+            </div>
+            <div style="font-size:0.7rem;color:var(--muted);margin:6px 0 3px;text-transform:uppercase;letter-spacing:1px;">How it looks on the card</div>
+            <div style="width:100%;height:110px;border-radius:8px;overflow:hidden;background:#0f0e0d;">
+              <canvas id="cropPreviewCanvas" style="width:100%;height:100%;display:block;"></canvas>
+            </div>
+            <div style="display:flex;gap:8px;margin-top:10px;">
+              <button onclick="cancelCrop()" style="flex:1;padding:10px;border-radius:7px;background:var(--tag-bg);border:1px solid var(--border);color:var(--muted);font-family:'DM Sans',sans-serif;font-size:0.84rem;cursor:pointer;">Cancel</button>
+              <button onclick="confirmCrop()" id="confirmCropBtn" style="flex:1;padding:10px;border-radius:7px;background:var(--accent);border:none;color:#0f0e0d;font-family:'DM Sans',sans-serif;font-size:0.84rem;font-weight:600;cursor:pointer;">Use photo</button>
+            </div>
+          </div>
+        </div>
+        <div class="field">
+          <label>Rating</label>
+          <div class="star-picker">
+            <span class="sp" onclick="pickStar(1)">★</span>
+            <span class="sp" onclick="pickStar(2)">★</span>
+            <span class="sp" onclick="pickStar(3)">★</span>
+            <span class="sp" onclick="pickStar(4)">★</span>
+            <span class="sp" onclick="pickStar(5)">★</span>
+          </div>
+        </div>
+        <div class="field">
+          <label>Collections <span class="label-note">(e.g. Date Night, Quick Lunch)</span></label>
+          <div class="ac-wrap">
+            <input type="text" id="mCollections" placeholder="e.g. Date Night, Special Occasion..." autocomplete="off" autocorrect="off"
+              oninput="acShow(this,'collections')" onfocus="acShow(this,'collections')" onblur="acBlur()">
+            <div class="ac-list" id="acCollections"></div>
+          </div>
         </div>
       </div>
-    </div>
-    <div class="field">
-      <label>Collections <span style="color:var(--muted);font-size:0.65rem;text-transform:none;letter-spacing:0">(e.g. Date Night, Quick Lunch)</span></label>
-      <div class="ac-wrap">
-        <input type="text" id="mCollections" placeholder="e.g. Date Night, Special Occasion..." autocomplete="off" autocorrect="off"
-          oninput="acShow(this,'collections')" onfocus="acShow(this,'collections')" onblur="acBlur()">
-        <div class="ac-list" id="acCollections"></div>
+
+      <!-- pin on map, revealed by the button above or by picking a place -->
+      <div class="field" id="pinBlock" style="display:none;">
+        <label>Pin on map <span class="label-note">(search for the exact spot)</span></label>
+        <div style="position:relative;">
+          <input type="text" id="mPlaceSearch" placeholder="Search place name, e.g. Jacqueline Portland..." autocomplete="off" autocorrect="off"
+            style="padding:9px 11px;width:100%;box-sizing:border-box;" oninput="searchPlace(this.value)">
+          <div id="placeResults" class="place-results"></div>
+        </div>
+        <div id="miniMapWrap" style="display:none;border-radius:8px;overflow:hidden;height:160px;margin-top:4px;position:relative;width:100%;max-width:100%;">
+          <div id="miniMap" style="width:100%;height:100%;"></div>
+          <div style="position:absolute;bottom:6px;right:6px;background:rgba(15,14,13,0.8);padding:4px 8px;border-radius:4px;font-size:0.7rem;color:var(--muted);" id="miniMapLabel">Drag pin to adjust</div>
+        </div>
+        <input type="hidden" id="mLat">
+        <input type="hidden" id="mLng">
+        <div id="pinStatus" style="font-size:0.74rem;color:#4caf78;margin-top:4px;display:none;">📍 Location pinned</div>
       </div>
-    </div>
-    <div class="field">
-      <label>Rating</label>
-      <div class="star-picker">
-        <span class="sp" onclick="pickStar(1)">★</span>
-        <span class="sp" onclick="pickStar(2)">★</span>
-        <span class="sp" onclick="pickStar(3)">★</span>
-        <span class="sp" onclick="pickStar(4)">★</span>
-        <span class="sp" onclick="pickStar(5)">★</span>
+
+      <div class="modal-btns" id="modalBtnsNormal">
+        <button class="btn btn-secondary" onclick="closeModal()">Cancel</button>
+        <button class="btn btn-danger" id="deleteBtn" style="display:none" onclick="showDeleteConfirm()">Delete</button>
+        <button class="btn btn-primary" onclick="saveSpot()">Save</button>
       </div>
-    </div>
-    <div class="modal-btns" id="modalBtnsNormal">
-      <button class="btn btn-secondary" onclick="closeModal()">Cancel</button>
-      <button class="btn btn-danger" id="deleteBtn" style="display:none" onclick="showDeleteConfirm()">Delete</button>
-      <button class="btn btn-primary" onclick="saveSpot()">Save</button>
-    </div>
-    <div class="modal-btns" id="modalBtnsConfirm" style="display:none">
-      
-      <button class="btn btn-secondary" onclick="hideDeleteConfirm()">Keep it</button>
-      <button class="btn btn-danger" onclick="deleteSpot()">Yes, delete</button>
+      <div class="modal-btns" id="modalBtnsConfirm" style="display:none">
+        <button class="btn btn-secondary" onclick="hideDeleteConfirm()">Keep it</button>
+        <button class="btn btn-danger" onclick="deleteSpot()">Yes, delete</button>
+      </div>
     </div>
   </div>
 </div>
@@ -1479,6 +1602,30 @@ input, textarea, select {
 <script>
 const KEY = 'our-list-v2';
 
+// ---- WHO IS USING THE APP ----
+// No auth on this app, so "who am I" is a per-device choice made from the two
+// avatar dots in the header. Drives the "Added by" line and the New badge.
+const WHO = { arin: 'Arin', kaylee: 'Kaylee' };
+let currentUser = 'arin';
+try { const w = localStorage.getItem('our-list-who'); if (w && WHO[w]) currentUser = w; } catch(e) {}
+
+function whoLabel(key) { return WHO[key] || ''; }
+function whoInitial(key) { return (WHO[key] || '?').charAt(0); }
+function otherUser() { return currentUser === 'arin' ? 'kaylee' : 'arin'; }
+
+function renderWhoDots() {
+  document.querySelectorAll('.who-dot').forEach(b =>
+    b.classList.toggle('active', b.dataset.who === currentUser));
+}
+
+function setWho(who) {
+  if (!WHO[who]) return;
+  currentUser = who;
+  try { localStorage.setItem('our-list-who', who); } catch(e) {}
+  renderWhoDots();
+  render();
+}
+
 // Category config
 // FOOD_SUBS = subcategories that live under the Food parent
 let FOOD_SUBS = ['brunch','italian','asian','latino','american','fusion','bars','coffee','dessert','carts','finedining','seafood','greek','african'];
@@ -1510,6 +1657,34 @@ const CATS = [
   { key: 'other',        label: 'Other',         color: '#888888', parent: null },
 ];
 const CAT_MAP = Object.fromEntries(CATS.map(c => [c.key, c]));
+
+// Glyph shown on the category-coloured art used when a spot has no photo.
+const CAT_ICON = {
+  food: '🍽', brunch: '🥞', italian: '🍝', asian: '🍜', latino: '🌮',
+  american: '🍔', fusion: '🍲', bars: '🍸', coffee: '☕', dessert: '🍰',
+  carts: '🚚', finedining: '🍷', seafood: '🦪', greek: '🥙', african: '🍛',
+  activities: '⚡', hikes: '🥾', getaways: '✈️', shopping: '🛍',
+  international: '🌍', other: '📍'
+};
+function catIcon(key) { return CAT_ICON[key] || (isFood(key) ? '🍽' : '📍'); }
+
+// "New" = added by the other person since the last time this device opened the
+// app. Read the previous stamp first, then move it forward for next time.
+let lastSeenAt = Date.now();
+try {
+  const prev = localStorage.getItem('our-list-lastseen');
+  if (prev) lastSeenAt = new Date(prev).getTime() || Date.now();
+  localStorage.setItem('our-list-lastseen', new Date().toISOString());
+} catch(e) {}
+
+// Set once the first Supabase payload shows whether the column exists, so a
+// database without it keeps working instead of rejecting every write.
+let HAS_ADDED_BY = false;
+
+function isNewFromPartner(s) {
+  return !!(s.added_by && WHO[s.added_by] && s.added_by !== currentUser
+    && s.created_at && new Date(s.created_at).getTime() > lastSeenAt);
+}
 function shareSpot(id) {
   const s = db.spots.find(x => x.id === id);
   if (!s) return;
@@ -1922,6 +2097,18 @@ const SUPABASE_URL = 'https://rqmpvdbakzosifmtuvrd.supabase.co';
 const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJxbXB2ZGJha3pvc2lmbXR1dnJkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQ5ODI5OTksImV4cCI6MjA5MDU1ODk5OX0.wjpMXNi9O_145jCPtvG4wXG2jbZXDNemCB46cPW4frg';
 const GEOAPIFY_KEY = '80f6587f28e54f678fd3233329f98078';
 
+// ---- BASEMAP ----
+// CARTO Dark Matter. Heads up: CARTO's keyless basemap endpoint now stamps
+// every tile with an "API KEY REQUIRED" watermark. Paste a free CARTO key
+// (https://carto.com/basemaps/apikey) into CARTO_API_KEY to clear it.
+const CARTO_API_KEY = '';
+const DARK_TILE_URL = 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png' +
+  (CARTO_API_KEY ? '?api_key=' + CARTO_API_KEY : '');
+const DARK_TILE_OPTS = { subdomains: 'abcd', maxZoom: 20 };
+const DARK_TILE_ATTRIB =
+  '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors ' +
+  '&copy; <a href="https://carto.com/attributions">CARTO</a>';
+
 async function sbFetch(method, path, body) {
   const res = await fetch(SUPABASE_URL + '/rest/v1/' + path, {
     method,
@@ -1951,7 +2138,7 @@ function loadCustomCats() {
 let db = { spots: [] };
 
 async function loadFromSupabase() {
-  showLoading(true, 'Loading your list...');
+  renderSkeletons(6);
   // Timeout after 12 seconds - Supabase free tier can be slow to wake up
   const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 30000));
   try {
@@ -1960,6 +2147,7 @@ async function loadFromSupabase() {
       timeout
     ]);
     if (rows && rows.length > 0) {
+      HAS_ADDED_BY = Object.prototype.hasOwnProperty.call(rows[0], 'added_by');
       db.spots = rows;
     } else {
       showLoading(true, 'First run - seeding your list...');
@@ -1968,6 +2156,8 @@ async function loadFromSupabase() {
       db.spots = seeded || [];
     }
     showLoading(false);
+    const gridEl = document.getElementById('grid');
+    if (gridEl) gridEl.classList.remove('loading');
     buildCatPills(); buildTypePills(); render();
     startRealtime();
   } catch(e) {
@@ -2000,6 +2190,33 @@ async function seedBaseSpots() {
   }
 }
 
+// Shimmering placeholders while the first payload is in flight.
+function renderSkeletons(count) {
+  const grid = document.getElementById('grid');
+  if (!grid) return;
+  const n = count || 6;
+  let html = '';
+  for (let i = 0; i < n; i++) {
+    html +=
+      '<div class="skeleton-card" aria-hidden="true">' +
+        '<div class="sk sk-photo"></div>' +
+        '<div class="sk-body">' +
+          '<div class="sk sk-line w75"></div>' +
+          '<div class="sk sk-line w45"></div>' +
+          '<div class="sk-row">' +
+            '<span class="sk sk-dot"></span><span class="sk sk-dot"></span>' +
+            '<span class="sk sk-dot"></span><span class="sk sk-dot"></span>' +
+          '</div>' +
+          '<div class="sk-row sk-row-end">' +
+            '<span class="sk sk-pill"></span><span class="sk sk-pill sk-pill-sm"></span>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+  }
+  grid.innerHTML = html;
+  grid.classList.add('loading');
+}
+
 function showLoading(on, msg) {
   const el = document.getElementById('loadingBar');
   if (!el) return;
@@ -2011,25 +2228,76 @@ function showStatus(msg, isError) {
   const el = document.getElementById('statusMsg');
   if (!el) return;
   el.textContent = msg;
-  el.style.cssText = 'display:block;text-align:center;padding:6px;font-size:0.8rem;color:' + (isError ? '#e84b4b' : '#4caf78');
+  el.style.cssText = 'display:block;position:fixed;bottom:calc(20px + env(safe-area-inset-bottom, 0px));' +
+    'left:50%;transform:translateX(-50%);background:#1a1916;border:1px solid #2e2c28;border-radius:8px;' +
+    'padding:8px 18px;font-size:0.8rem;z-index:500;white-space:nowrap;text-align:center;color:' +
+    (isError ? '#e84b4b' : '#4caf78');
   setTimeout(() => { el.style.display = 'none'; }, 3000);
+}
+
+// Every column the poll keeps in step, so an edit made on the other phone shows
+// up here in full - not just the flags.
+const SYNC_FIELDS = ['name','cat','cuisine','location','area','note','link','photo',
+  'collections','stars','fav','been','want','goback','lat','lng','visited_at'];
+
+// null, undefined and '' all mean "empty" across these columns, so compare
+// loosely and avoid re-rendering on noise.
+function syncNorm(v) {
+  if (v === null || v === undefined) return '';
+  return typeof v === 'object' ? JSON.stringify(v) : String(v);
+}
+
+let _syncBannerTimer = null;
+
+function hideSyncBanner() {
+  const el = document.getElementById('syncBanner');
+  if (el) el.classList.remove('open');
+  if (_syncBannerTimer) { clearTimeout(_syncBannerTimer); _syncBannerTimer = null; }
+}
+
+function showSyncBanner(text) {
+  const el = document.getElementById('syncBanner');
+  if (!el) return;
+  const label = document.getElementById('syncBannerText');
+  if (label) label.textContent = text;
+  el.classList.add('open');
+  if (_syncBannerTimer) clearTimeout(_syncBannerTimer);
+  _syncBannerTimer = setTimeout(hideSyncBanner, 6500);
+}
+
+function announceArrivals(arrivals) {
+  if (!arrivals.length) return;
+  const first = arrivals[0];
+  const who = first.added_by && WHO[first.added_by] ? whoLabel(first.added_by) : null;
+  const extra = arrivals.length > 1 ? ' +' + (arrivals.length - 1) + ' more' : '';
+  showSyncBanner((who ? who + ' added ' : 'New spot: ') + first.name + extra);
 }
 
 function startRealtime() {
   // Poll every 8 seconds for changes from other users - simple and reliable
   setInterval(async () => {
     try {
-      const rows = await sbFetch('GET', 'spots?select=id,fav,been,stars,link,lat,lng,goback,area,visited_at&order=name.asc');
+      const cols = ['id', 'created_at'].concat(SYNC_FIELDS);
+      if (HAS_ADDED_BY) cols.push('added_by');
+      const rows = await sbFetch('GET', 'spots?select=' + cols.join(',') + '&order=name.asc');
       if (!rows) return;
       let changed = false;
+      const arrivals = [];
       rows.forEach(r => {
         const s = db.spots.find(x => x.id === r.id);
-        if (s && (s.fav !== r.fav || s.been !== r.been || s.stars !== r.stars || s.link !== r.link)) {
-          Object.assign(s, { fav: r.fav, been: r.been, stars: r.stars, link: r.link||'', lat: r.lat||null, lng: r.lng||null, goback: r.goback !== undefined ? r.goback : null, area: r.area||'', visited_at: r.visited_at||null });
+        if (!s) {
+          db.spots.push(r);
+          arrivals.push(r);
           changed = true;
+          return;
         }
+        SYNC_FIELDS.forEach(f => {
+          const incoming = r[f] === undefined ? null : r[f];
+          if (syncNorm(incoming) !== syncNorm(s[f])) { s[f] = incoming; changed = true; }
+        });
       });
-      if (changed) render();
+      if (changed) { buildCatPills(); buildTypePills(); render(); }
+      announceArrivals(arrivals);
     } catch(e) {}
   }, 8000);
 }
@@ -2781,6 +3049,289 @@ function spinRandom() {
 }
 
 // ---- MODAL ----
+// ---- ADD SHEET: STEP 1 (search) / STEP 2 (confirm) ----
+
+function showAddStep(step) {
+  const s1 = document.getElementById('addStep1');
+  const s2 = document.getElementById('addStep2');
+  if (s1) s1.style.display = step === 1 ? '' : 'none';
+  if (s2) s2.style.display = step === 2 ? '' : 'none';
+  const sheet = document.getElementById('addSheet');
+  if (sheet) sheet.scrollTop = 0;
+}
+
+// The "Add manually" affordance sits below the results at all times, and takes
+// over as the primary action when a search comes back with nothing.
+function renderManualRow(mode) {
+  const row = document.getElementById('addManualRow');
+  if (!row) return;
+  if (mode === 'empty') {
+    row.className = 'manual-row empty';
+    row.innerHTML = '<button class="manual-primary" type="button" onclick="goManual()">' +
+      'No matches. Add it yourself</button>';
+  } else {
+    row.className = 'manual-row';
+    row.innerHTML = '<button class="manual-link" type="button" onclick="goManual()">' +
+      '<svg class="ui-icon"><use href="#i-plus"></use></svg><span>Add manually</span></button>';
+  }
+}
+
+function clearAddSearch() {
+  const el = document.getElementById('addSearchInput');
+  if (el) { el.value = ''; el.focus(); }
+  const res = document.getElementById('nameResults');
+  if (res) { res.innerHTML = ''; res.style.display = 'none'; }
+  renderManualRow('idle');
+}
+
+// Step 2, typed by hand
+function goManual() {
+  const typed = (document.getElementById('addSearchInput') || {}).value || '';
+  const nameEl = document.getElementById('mName');
+  if (nameEl && !nameEl.value.trim() && typed.trim()) nameEl.value = typed.trim();
+  const picked = document.getElementById('pickedCard');
+  if (picked) picked.classList.remove('open');
+  const manual = document.getElementById('manualFields');
+  if (manual) manual.classList.add('open');
+  toggleMoreDetails(false);
+  showAddStep(2);
+  renderCatChips();
+  renderCuisineChips();
+  if (nameEl) nameEl.focus();
+}
+
+// Step 2, after picking a search result
+function goPicked() {
+  const picked = document.getElementById('pickedCard');
+  if (picked) picked.classList.add('open');
+  const manual = document.getElementById('manualFields');
+  if (manual) manual.classList.remove('open');
+  toggleMoreDetails(false);
+  renderPickedCard();
+  renderCatChips();
+  renderCuisineChips();
+  showAddStep(2);
+}
+
+function renderPickedCard() {
+  const card = document.getElementById('pickedCard');
+  if (!card) return;
+  const name = (document.getElementById('mName') || {}).value || '';
+  const addr = (document.getElementById('mLocation') || {}).value || '';
+  const area = (document.getElementById('mArea') || {}).value || '';
+  const lat = (document.getElementById('mLat') || {}).value || '';
+  const lng = (document.getElementById('mLng') || {}).value || '';
+
+  const nameEl = document.getElementById('pickedName');
+  if (nameEl) nameEl.textContent = name.trim() || 'New spot';
+
+  const addrEl = document.getElementById('pickedAddr');
+  if (addrEl) {
+    if (addr.trim()) {
+      addrEl.textContent = addr.trim();
+      addrEl.href = lat && lng
+        ? 'https://www.google.com/maps/dir/?api=1&destination=' + lat + ',' + lng
+        : 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(addr.trim());
+      addrEl.style.display = 'block';
+    } else {
+      addrEl.style.display = 'none';
+    }
+  }
+
+  const chipsEl = document.getElementById('pickedChips');
+  if (chipsEl) {
+    const chips = [];
+    if (area.trim()) {
+      chips.push('<span class="picked-chip"><svg class="ui-icon"><use href="#i-pin"></use></svg>' +
+        htmlText(area.trim()) + '</span>');
+    }
+    chips.push(lat && lng
+      ? '<span class="picked-chip on"><svg class="ui-icon"><use href="#i-check"></use></svg>Pinned</span>'
+      : '<span class="picked-chip">Not pinned</span>');
+    chipsEl.innerHTML = chips.join('');
+  }
+}
+
+// Pencil on the picked card: drop down to the editable name/address fields.
+function revealManualFields() {
+  const manual = document.getElementById('manualFields');
+  if (manual) manual.classList.add('open');
+  const nameEl = document.getElementById('mName');
+  if (nameEl) nameEl.focus();
+}
+
+async function pasteLink() {
+  const el = document.getElementById('mLink');
+  if (!el) return;
+  try {
+    const text = await navigator.clipboard.readText();
+    if (text && text.trim()) { el.value = text.trim(); showStatus('Link pasted'); }
+    else { el.focus(); showStatus('Clipboard is empty'); }
+  } catch (e) {
+    el.focus();
+    showStatus('Paste it in with the keyboard', true);
+  }
+}
+
+function togglePinBlock(forceOpen) {
+  const block = document.getElementById('pinBlock');
+  if (!block) return;
+  const open = typeof forceOpen === 'boolean' ? forceOpen : block.style.display === 'none';
+  block.style.display = open ? '' : 'none';
+  const btn = document.getElementById('setPinBtn');
+  if (btn) btn.classList.toggle('on', open);
+  if (open && miniMapInstance) {
+    setTimeout(() => { try { miniMapInstance.invalidateSize(); } catch(e) {} }, 60);
+  }
+  if (open) {
+    const search = document.getElementById('mPlaceSearch');
+    if (search && !search.value) {
+      const name = (document.getElementById('mName') || {}).value || '';
+      if (name.trim()) search.value = name.trim();
+    }
+  }
+}
+
+function toggleMoreDetails(forceOpen) {
+  const panel = document.getElementById('moreDetails');
+  if (!panel) return;
+  const open = typeof forceOpen === 'boolean' ? forceOpen : !panel.classList.contains('open');
+  panel.classList.toggle('open', open);
+  const btn = document.getElementById('moreDetailsBtn');
+  if (btn) {
+    btn.classList.toggle('open', open);
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+}
+
+// ---- CATEGORY + CUISINE CHIPS ----
+// The chips are a front-end for the existing #mCategory / #mSubCat / #mCuisine
+// inputs, so saveSpot() keeps reading exactly what it always did.
+function currentCatKey() {
+  const subEl = document.getElementById('mSubCat');
+  const catEl = document.getElementById('mCategory');
+  const sub = subEl ? subEl.value.trim().toLowerCase() : '';
+  const top = catEl ? catEl.value.trim().toLowerCase() : '';
+  if (sub) {
+    const hit = CATS.find(c => c.label.toLowerCase() === sub && c.parent === 'food');
+    if (hit) return hit.key;
+  }
+  const hit = CATS.find(c => c.label.toLowerCase() === top || c.key === top);
+  return hit ? hit.key : '';
+}
+
+function renderCatChips() {
+  const row = document.getElementById('catChipRow');
+  const subRow = document.getElementById('subCatChipRow');
+  if (!row) return;
+  const active = currentCatKey();
+  const activeTop = CAT_MAP[active] ? (CAT_MAP[active].parent || active) : '';
+
+  row.innerHTML = CATS.filter(c => c.parent === null).map(c =>
+    '<button class="pick-chip' + (activeTop === c.key ? ' on' : '') + '" type="button"' +
+    ' data-cat="' + htmlAttr(c.key) + '" style="--chip-color:' + c.color + '"' +
+    ' onclick="pickCatChip(this.dataset.cat)"><span class="dot"></span>' +
+    htmlText(c.label) + '</button>'
+  ).join('');
+
+  if (!subRow) return;
+  const subs = activeTop ? CATS.filter(c => c.parent === activeTop) : [];
+  if (subs.length) {
+    subRow.innerHTML = subs.map(c =>
+      '<button class="pick-chip' + (active === c.key ? ' on' : '') + '" type="button"' +
+      ' data-cat="' + htmlAttr(c.key) + '" style="--chip-color:' + c.color + '"' +
+      ' onclick="pickCatChip(this.dataset.cat)"><span class="dot"></span>' +
+      htmlText(c.label) + '</button>'
+    ).join('');
+    subRow.style.display = 'flex';
+  } else {
+    subRow.innerHTML = '';
+    subRow.style.display = 'none';
+  }
+}
+
+function pickCatChip(key) {
+  const info = CAT_MAP[key];
+  if (!info) return;
+  const catEl = document.getElementById('mCategory');
+  const subEl = document.getElementById('mSubCat');
+  if (!catEl || !subEl) return;
+  if (info.parent) {
+    const parent = CAT_MAP[info.parent];
+    catEl.value = parent ? parent.label : 'Food';
+    // tapping the chosen subcategory again falls back to the parent
+    subEl.value = currentCatKey() === key ? '' : info.label;
+  } else {
+    catEl.value = info.label;
+    subEl.value = '';
+  }
+  updateSubCatVisibility(catEl.value);
+  renderCatChips();
+  renderCuisineChips();
+}
+
+function renderCuisineChips() {
+  const row = document.getElementById('cuisineChipRow');
+  if (!row) return;
+  const key = currentCatKey();
+  const counts = {};
+  db.spots.forEach(s => {
+    if (!s.cuisine) return;
+    if (key && !catKeyMatches(key === 'food' ? 'food' : key, s)) return;
+    counts[s.cuisine] = (counts[s.cuisine] || 0) + 1;
+  });
+  let list = Object.keys(counts)
+    .sort((a, b) => counts[b] - counts[a] || a.localeCompare(b))
+    .slice(0, 12);
+  if (!list.length) {
+    list = Array.from(new Set(db.spots.map(s => s.cuisine).filter(Boolean))).sort().slice(0, 12);
+  }
+  const cuisineEl = document.getElementById('mCuisine');
+  const typed = cuisineEl ? cuisineEl.value.trim() : '';
+  if (typed && !list.some(c => c.toLowerCase() === typed.toLowerCase())) list.unshift(typed);
+
+  row.innerHTML = list.map(c =>
+    '<button class="pick-chip' + (typed.toLowerCase() === c.toLowerCase() ? ' on' : '') + '" type="button"' +
+    ' data-val="' + htmlAttr(c) + '" onclick="pickCuisineChip(this.dataset.val)">' +
+    htmlText(c) + '</button>'
+  ).join('');
+}
+
+function pickCuisineChip(val) {
+  const el = document.getElementById('mCuisine');
+  if (!el) return;
+  el.value = el.value.trim().toLowerCase() === String(val).toLowerCase() ? '' : val;
+  renderCuisineChips();
+}
+
+// ---- BOTTOM SHEET DRAG HANDLE ----
+let _sheetDrag = null;
+
+function wireSheetDrag() {
+  const grip = document.getElementById('sheetGrip');
+  const sheet = document.getElementById('addSheet');
+  if (!grip || !sheet || grip.dataset.wired) return;
+  grip.dataset.wired = 'true';
+  grip.addEventListener('touchstart', e => {
+    _sheetDrag = { y0: e.touches[0].clientY, dy: 0 };
+    sheet.style.transition = 'none';
+  }, { passive: true });
+  grip.addEventListener('touchmove', e => {
+    if (!_sheetDrag) return;
+    e.preventDefault();
+    _sheetDrag.dy = Math.max(0, e.touches[0].clientY - _sheetDrag.y0);
+    sheet.style.transform = 'translateY(' + _sheetDrag.dy + 'px)';
+  }, { passive: false });
+  grip.addEventListener('touchend', () => {
+    if (!_sheetDrag) return;
+    const dy = _sheetDrag.dy;
+    _sheetDrag = null;
+    sheet.style.transition = '';
+    sheet.style.transform = '';
+    if (dy > 90) closeModal();
+  }, { passive: true });
+}
+
 function openAdd() {
   history.pushState({ modal: 'edit' }, '');
   document.body.style.overflow = 'hidden';
@@ -2794,6 +3345,15 @@ function openAdd() {
   hideDeleteConfirm();
   document.getElementById('mName').value = '';
   clearPin();
+  // back to a clean step 1: just the name search
+  clearAddSearch();
+  const pickedCardEl = document.getElementById('pickedCard');
+  if (pickedCardEl) pickedCardEl.classList.remove('open');
+  const manualEl = document.getElementById('manualFields');
+  if (manualEl) manualEl.classList.remove('open');
+  togglePinBlock(false);
+  toggleMoreDetails(false);
+  showAddStep(1);
   document.getElementById('mCategory').value = '';
   document.getElementById('mSubCat').value = '';
   document.getElementById('mCuisine').value = '';
@@ -2807,7 +3367,11 @@ function openAdd() {
   document.getElementById('photoUploadStatus').style.display = 'none';
   document.getElementById('deleteBtn').style.display = 'none';
   renderStarPicker(0);
+  renderCatChips();
+  renderCuisineChips();
   document.getElementById('modal').classList.add('open');
+  const q = document.getElementById('addSearchInput');
+  if (q) setTimeout(() => { try { q.focus(); } catch(e) {} }, 60);
 }
 
 function openEdit(id) {
@@ -2858,6 +3422,16 @@ function openEdit(id) {
   document.getElementById('mCollections').value = s.collections || '';
   document.getElementById('deleteBtn').style.display = '';
   renderStarPicker(modalStars);
+  // Editing skips the search step and shows everything, More details included.
+  const pickedEl = document.getElementById('pickedCard');
+  if (pickedEl) pickedEl.classList.remove('open');
+  const manualEl2 = document.getElementById('manualFields');
+  if (manualEl2) manualEl2.classList.add('open');
+  togglePinBlock(!!(s.lat && s.lng));
+  toggleMoreDetails(true);
+  renderCatChips();
+  renderCuisineChips();
+  showAddStep(2);
   document.getElementById('modal').classList.add('open');
 }
 
@@ -2930,6 +3504,7 @@ function saveSpot() {
     }
   } else {
     const newSpot = { name, cat, cuisine, location, area: area||'', note, link: link||'', photo: photo||'', collections: collections||'', stars: modalStars, fav: false, been: false, want: false, lat, lng, goback: null };
+    if (HAS_ADDED_BY) newSpot.added_by = currentUser;
     sbFetch('POST', 'spots', newSpot)
       .then(res => {
         if (res && res[0]) { db.spots.push(res[0]); render(); }
@@ -2950,11 +3525,56 @@ function hideDeleteConfirm() {
 function deleteSpot() {
   if (editingId === null) return;
   const idToDel = editingId;
+  const doomed = db.spots.find(x => x.id === idToDel);
+  const snapshot = doomed ? Object.assign({}, doomed) : null;
   db.spots = db.spots.filter(x => x.id !== idToDel);
   closeModal(); render();
   sbFetch('DELETE', 'spots?id=eq.' + idToDel)
     .then(() => { showStatus('Deleted'); buildCatPills(); buildTypePills(); })
     .catch(() => showStatus('Delete failed', true));
+  if (!snapshot) return;
+  // Undo re-inserts the row. Supabase hands back a fresh id, which is fine -
+  // nothing else in the app holds on to the old one.
+  showUndo('Done.', () => {
+    const payload = Object.assign({}, snapshot);
+    delete payload.id;
+    delete payload.created_at;
+    sbFetch('POST', 'spots', payload)
+      .then(res => {
+        if (res && res[0]) { db.spots.push(res[0]); render(); buildCatPills(); buildTypePills(); }
+        showStatus('Restored');
+      })
+      .catch(() => showStatus('Restore failed', true));
+  });
+}
+
+// ---- UNDO TOAST ----
+// Been / Fav / Want / Delete each hand us a revert closure that puts both the
+// local list and Supabase back the way they were. Five seconds, then it's gone.
+const UNDO_MS = 5000;
+let _undo = null;
+
+function hideUndo() {
+  if (_undo && _undo.timer) clearTimeout(_undo.timer);
+  _undo = null;
+  const el = document.getElementById('undoToast');
+  if (el) el.classList.remove('open');
+}
+
+function showUndo(text, revert) {
+  const el = document.getElementById('undoToast');
+  if (!el) return;
+  hideUndo();
+  const label = document.getElementById('undoToastText');
+  if (label) label.textContent = text || 'Done.';
+  el.classList.add('open');
+  _undo = { revert, timer: setTimeout(hideUndo, UNDO_MS) };
+}
+
+function runUndo() {
+  const pending = _undo;
+  hideUndo();
+  if (pending && pending.revert) pending.revert();
 }
 
 // ---- INTERACTIONS ----
@@ -2967,8 +3587,15 @@ function setSpotStars(id, n) {
 function toggleFav(id) {
   const s = db.spots.find(x => x.id === id);
   if (!s) return;
+  const was = s.fav;
   s.fav = !s.fav; render();
   sbFetch('PATCH', 'spots?id=eq.' + id, { fav: s.fav }).catch(() => {});
+  showUndo('Done.', () => {
+    const t = db.spots.find(x => x.id === id);
+    if (!t) return;
+    t.fav = was; render();
+    sbFetch('PATCH', 'spots?id=eq.' + id, { fav: was }).catch(() => {});
+  });
 }
 function gobackNo(id) {
   const s = db.spots.find(x => x.id === id);
@@ -2994,10 +3621,34 @@ function gobackNo(id) {
 }
 
 let _beenPopupId = null;
+// When Been is switched on the rating popup takes over, so the undo offer waits
+// until that popup is dismissed rather than stacking underneath it.
+let _beenPendingUndo = null;
+
+function beenRevert(id, was) {
+  return () => {
+    const t = db.spots.find(x => x.id === id);
+    if (!t) return;
+    t.been = was.been;
+    t.goback = was.goback;
+    t.visited_at = was.visited_at;
+    render();
+    sbFetch('PATCH', 'spots?id=eq.' + id,
+      { been: was.been, goback: was.goback, visited_at: was.visited_at }).catch(() => {});
+  };
+}
+
+function flushBeenUndo() {
+  if (!_beenPendingUndo) return;
+  const revert = _beenPendingUndo;
+  _beenPendingUndo = null;
+  showUndo('Done.', revert);
+}
 
 function toggleBeen(id) {
   const s = db.spots.find(x => x.id === id);
   if (!s) return;
+  const was = { been: s.been, goback: s.goback === undefined ? null : s.goback, visited_at: s.visited_at || null };
   s.been = !s.been;
   if (s.been) {
     // Show popup asking go back or no thanks
@@ -3018,6 +3669,9 @@ function toggleBeen(id) {
   s.visited_at = now;
   render();
   sbFetch('PATCH', 'spots?id=eq.' + id, { been: s.been, goback: s.goback || null, visited_at: now }).catch(() => {});
+  // Turning Been off is immediate; turning it on waits for the rating popup.
+  if (s.been) _beenPendingUndo = beenRevert(id, was);
+  else showUndo('Done.', beenRevert(id, was));
 }
 
 function cancelBeen() {
@@ -3037,6 +3691,7 @@ function cancelBeen() {
     sbFetch('PATCH', 'spots?id=eq.' + _beenPopupId, { been: false, goback: null }).catch(() => {});
   }
   _beenPopupId = null;
+  _beenPendingUndo = null;
 }
 
 function undoBeen() {
@@ -3052,6 +3707,7 @@ function undoBeen() {
     sbFetch('PATCH', 'spots?id=eq.' + _beenPopupId, { been: false, goback: null }).catch(() => {});
   }
   _beenPopupId = null;
+  _beenPendingUndo = null;
 }
 
 function setBeenDecision(goback) {
@@ -3065,12 +3721,28 @@ function setBeenDecision(goback) {
     sbFetch('PATCH', 'spots?id=eq.' + _beenPopupId, { goback }).catch(() => {});
   }
   _beenPopupId = null;
+  flushBeenUndo();
+}
+
+// "Skip, I will rate it later" - keeps the visit, leaves the verdict undecided.
+function skipBeenRating() {
+  const bpEl = document.getElementById('beenPopup');
+  if (bpEl) { bpEl.style.display = 'none'; bpEl.style.pointerEvents = 'none'; }
+  _beenPopupId = null;
+  flushBeenUndo();
 }
 function toggleWant(id) {
   const s = db.spots.find(x => x.id === id);
   if (!s) return;
+  const was = s.want;
   s.want = !s.want; render();
   sbFetch('PATCH', 'spots?id=eq.' + id, { want: s.want }).catch(() => {});
+  showUndo('Done.', () => {
+    const t = db.spots.find(x => x.id === id);
+    if (!t) return;
+    t.want = was; render();
+    sbFetch('PATCH', 'spots?id=eq.' + id, { want: was }).catch(() => {});
+  });
 }
 function filterByCuisineTag(cuisine) {
   activeCuisines = [cuisine];
@@ -3214,6 +3886,77 @@ function renderActiveFilterChips(list) {
   }).join('');
 }
 
+// Spots whose last visit is 6+ months back - the "worth another look" pile.
+const STALE_MS = 182 * 86400000;
+
+function staleSpots() {
+  const cutoff = Date.now() - STALE_MS;
+  return db.spots.filter(s => s.been && s.visited_at && new Date(s.visited_at).getTime() < cutoff);
+}
+
+function topArea() {
+  const counts = {};
+  db.spots.forEach(s => {
+    const a = (s.area || '').trim();
+    if (a) counts[a] = (counts[a] || 0) + 1;
+  });
+  const best = Object.keys(counts).sort((a, b) => counts[b] - counts[a] || a.localeCompare(b))[0];
+  return best ? { name: best, count: counts[best] } : null;
+}
+
+function renderStatsStrip() {
+  const el = document.getElementById('statsStrip');
+  if (!el) return;
+  const total = db.spots.length;
+  const beens = db.spots.filter(s => s.been).length;
+  const area = topArea();
+  const stale = staleSpots().length;
+
+  el.innerHTML = [
+    { label: 'Been', value: `${beens}<span class="stat-of">/${total}</span>`, hint: 'of all spots' },
+    { label: 'Top area', value: htmlText(area ? area.name : '-'), text: true, hint: area ? area.count + ' spot' + (area.count !== 1 ? 's' : '') : 'no areas tagged' },
+    { label: '6+ months', value: String(stale), hint: 'due a revisit' }
+  ].map(s =>
+    `<div class="stat-tile"><div class="stat-label">${s.label}</div>` +
+    `<div class="stat-value${s.text ? ' is-text' : ''}">${s.value}</div>` +
+    `<div class="stat-hint">${s.hint}</div></div>`
+  ).join('');
+}
+
+// The phone-sized version of the hero: one slim row with the pick's name, a
+// tappable address, an edit button and Spin. The full hero stays on desktop.
+function renderTonightStrip(spot) {
+  const strip = document.getElementById('tonightStrip');
+  if (!strip) return;
+  const nameEl = document.getElementById('stripName');
+  const addrEl = document.getElementById('stripAddress');
+  const editBtn = document.getElementById('stripEditBtn');
+
+  if (!spot) {
+    if (nameEl) nameEl.textContent = 'Nothing picked yet';
+    if (addrEl) addrEl.style.display = 'none';
+    if (editBtn) { editBtn.style.visibility = 'hidden'; editBtn.onclick = null; }
+    return;
+  }
+
+  if (nameEl) nameEl.textContent = spot.name;
+  if (addrEl) {
+    const url = spotMapsUrl(spot);
+    const text = spot.location || spot.area || '';
+    if (text && url) {
+      addrEl.querySelector('span').textContent = text;
+      addrEl.href = url;
+      addrEl.style.display = 'flex';
+    } else {
+      addrEl.style.display = 'none';
+    }
+  }
+  if (editBtn) {
+    editBtn.style.visibility = 'visible';
+    editBtn.onclick = () => openEdit(spot.id);
+  }
+}
+
 function updatePreviewPanels(list) {
   renderActiveFilterChips(list);
 
@@ -3252,6 +3995,9 @@ function updatePreviewPanels(list) {
     if (featureEditBtn) featureEditBtn.onclick = () => openEdit(featured.id);
     if (featureCard) featureCard.style.setProperty('--feature-color', catColor(featured.cat));
   }
+
+  renderTonightStrip(featured);
+  renderStatsStrip();
 
   const choice = list[1] || list[0] || db.spots[0];
   if (choice) {
@@ -3357,7 +4103,23 @@ function render() {
   updatePreviewPanels(list);
 
   const grid = document.getElementById('grid');
-  if (!list.length) { grid.innerHTML = '<div class="empty">No spots match that filter.</div>'; return; }
+  grid.classList.remove('loading');
+  if (!list.length) {
+    const filtered = anyFilterActive();
+    grid.innerHTML =
+      '<div class="empty-state">' +
+        '<div class="empty-art" aria-hidden="true">🍽</div>' +
+        '<div class="empty-title">Nothing here yet</div>' +
+        '<div class="empty-sub">' +
+          (filtered ? 'No spots match these filters.' : 'This list is waiting for its first spot.') +
+        '</div>' +
+        '<div class="empty-actions">' +
+          (filtered ? '<button class="empty-btn ghost" type="button" onclick="clearFilters()">Clear filters</button>' : '') +
+          '<button class="empty-btn" type="button" onclick="openAdd()">Add a spot</button>' +
+        '</div>' +
+      '</div>';
+    return;
+  }
 
   grid.innerHTML = list.map((s, index) => {
     const color = catColor(s.cat);
@@ -3386,20 +4148,32 @@ function render() {
     const note = s.note ? `<p class="spot-note">${htmlText(s.note)}</p>` : '';
     const visitedLabel = s.been && s.visited_at && activeView !== 'active'
       ? `<div class="visited-label">Visited ${timeAgo(s.visited_at)}</div>` : '';
+    // No photo? Fall back to the category glyph on a category-coloured wash.
+    // The glyph also sits behind the <img>, so a broken photo reveals it.
+    const catArt = `<span class="cat-art-icon" aria-hidden="true">${catIcon(s.cat)}</span>`;
     const photo = s.photo
-      ? `<div class="spot-photo has-image"><img src="${htmlAttr(s.photo)}" alt="" loading="lazy" onerror="this.closest('.spot-photo').classList.add('photo-${(index % 3) + 1}');this.remove();"></div>`
-      : `<div class="spot-photo photo-${(index % 3) + 1}"></div>`;
+      ? `<div class="spot-photo cat-art has-image">${catArt}<img src="${htmlAttr(s.photo)}" alt="" loading="lazy" onerror="this.remove();"></div>`
+      : `<div class="spot-photo cat-art">${catArt}</div>`;
     const colls = s.collections ? s.collections.split(',').map(c => c.trim()).filter(Boolean).map(c => `<span class="tag">${htmlText(c)}</span>`).join('') : '';
     const cuisineLabel = s.cuisine || catLabel(s.cat) || 'Spot';
+    const newBadge = isNewFromPartner(s) ? '<span class="new-badge">New</span>' : '';
+    const addedBy = s.added_by && WHO[s.added_by]
+      ? `<div class="card-added"><span class="who-mini who-${htmlAttr(s.added_by)}">${htmlText(whoInitial(s.added_by))}</span>Added by ${htmlText(whoLabel(s.added_by))}</div>`
+      : '';
     return `
-    <article class="spot-card card${s.photo?' has-photo':' no-photo'}" data-cat="${s.cat}" style="--card-color:${color};" onclick="handleCardClick(event, '${s.id}')">
+    <div class="swipe-wrap" data-id="${s.id}">
+      <div class="swipe-reveal reveal-been"><svg class="ui-icon"><use href="#i-check"></use></svg><span>${s.been ? 'Not been' : 'Been'}</span></div>
+      <div class="swipe-reveal reveal-want"><span>${s.want ? 'Not now' : 'Want to go'}</span><svg class="ui-icon"><use href="#i-flame"></use></svg></div>
+    <article class="spot-card card${s.photo?' has-photo':' no-photo'}" data-cat="${s.cat}" data-id="${s.id}" style="--card-color:${color};" onclick="handleCardClick(event, '${s.id}')">
       ${photo}
       <div class="card-top">
-        <div class="card-name">${htmlText(s.name)}</div>
-        ${visitedLabel}
+        <div class="card-title-block">
+          <div class="card-name">${htmlText(s.name)}</div>
+          ${visitedLabel}
+        </div>
+        ${newBadge}
       </div>
-      ${loc}${note}
-      ${colls ? `<div class="card-collections">${colls}</div>` : ''}
+      ${loc}
       <div class="card-action-row">
         <button class="icon-btn fav-btn-card${s.fav?' on':''}" data-action="fav" data-id="${s.id}" title="Favorite"><svg class="ui-icon"><use href="#i-heart"></use></svg></button>
         <button class="want-btn${s.want?' on':''}" data-action="want" data-id="${s.id}" title="Want to go"><svg class="ui-icon"><use href="#i-flame"></use></svg></button>
@@ -3407,6 +4181,9 @@ function render() {
         <button class="icon-btn" data-action="share" data-id="${s.id}" title="Share"><svg class="ui-icon"><use href="#i-share"></use></svg></button>
         ${s.link ? `<a class="icon-btn link-btn" href="${htmlAttr(s.link)}" target="_blank" rel="noopener" title="Open link" onclick="event.stopPropagation()"><svg class="ui-icon"><use href="#i-link"></use></svg></a>` : ''}
       </div>
+      ${note}
+      ${colls ? `<div class="card-collections">${colls}</div>` : ''}
+      ${addedBy}
       <div class="card-footer">
         <div class="card-badges">
           <div class="card-stars${rating ? ' rated' : ' unrated'}">${stars}</div>
@@ -3419,7 +4196,8 @@ function render() {
 
         </div>
       </div>
-    </article>`;
+    </article>
+    </div>`;
   }).join('');
 }
 
@@ -3495,7 +4273,7 @@ function geoapifyToPlace(feature) {
     addrOnly = addrOnly.slice(name.length).replace(/^[\s,\u2013\u2014-]+/, '');
   }
   const display = name ? (addrOnly ? name + ' - ' + addrOnly : name) : addrOnly;
-  return { lat: coords[1], lng: coords[0], display, name, address: addr };
+  return { lat: coords[1], lng: coords[0], display, name, address: addr, addressOnly: addrOnly };
 }
 
 async function searchPlaces(query) {
@@ -3512,8 +4290,8 @@ async function searchPlace(query) {
     res.innerHTML = places.map(place => {
       return `<div class="place-result-item"
         data-lat="${place.lat}" data-lng="${place.lng}"
-        data-addr="${(place.address || '').replace(/"/g,'&quot;')}"
-        data-name="${(place.name || '').replace(/"/g,'&quot;')}"
+        data-addr="${htmlAttr(place.addressOnly || place.address || '')}"
+        data-name="${htmlAttr(place.name || '')}"
         style="padding:10px 14px;cursor:pointer;font-size:0.84rem;color:var(--text);border-bottom:1px solid var(--border);"
         onmouseover="this.style.background='#2a2820'" onmouseout="this.style.background=''">
         ${place.display}
@@ -3532,35 +4310,52 @@ async function searchPlace(query) {
   }
 }
 
+// Step 1 of the add sheet. One row per place: the business name once, with its
+// street address underneath - never the name repeated inside the address.
 async function searchPlaceFromName(query) {
   const res = document.getElementById('nameResults');
-  if (!query || query.length < 2) { res.style.display = 'none'; return; }
+  if (!res) return;
+  const q = (query || '').trim();
+  if (q.length < 2) {
+    res.style.display = 'none';
+    res.innerHTML = '';
+    renderManualRow('idle');
+    return;
+  }
   try {
-    const places = await searchPlaces(query);
-    if (!places.length) { res.style.display = 'none'; return; }
+    const places = await searchPlaces(q);
+    if (!places.length) {
+      res.style.display = 'none';
+      res.innerHTML = '';
+      renderManualRow('empty');
+      return;
+    }
     res.innerHTML = places.map(place => {
       const name = place.name || place.display;
-      return `<div class="name-result-item"
+      const addr = place.addressOnly || place.address || '';
+      return `<div class="place-row name-result-item"
         data-lat="${place.lat}" data-lng="${place.lng}"
-        data-addr="${(place.address || '').replace(/"/g,'&quot;')}"
-        data-name="${name.replace(/"/g,'&quot;')}"
-        style="padding:10px 14px;cursor:pointer;font-size:0.84rem;color:var(--text);border-bottom:1px solid var(--border);"
-        onmouseover="this.style.background='#2a2820'" onmouseout="this.style.background=''">
-        ${place.display}
+        data-addr="${htmlAttr(place.addressOnly || place.address || '')}"
+        data-name="${htmlAttr(name)}">
+        <div class="place-row-name">${htmlText(name)}</div>
+        ${addr ? `<div class="place-row-addr">${htmlText(addr)}</div>` : ''}
       </div>`;
     }).join('');
     res.style.display = 'block';
+    renderManualRow('results');
     res.onclick = e => {
       const item = e.target.closest('.name-result-item');
       if (!item) return;
       res.style.display = 'none';
-      const placeName = item.dataset.name.replace(/&quot;/g, '"');
+      const placeName = item.dataset.name;
       document.getElementById('mName').value = placeName;
-      selectPlaceNominatim(parseFloat(item.dataset.lat), parseFloat(item.dataset.lng), item.dataset.addr.replace(/&quot;/g, '"'), placeName);
+      selectPlaceNominatim(parseFloat(item.dataset.lat), parseFloat(item.dataset.lng), item.dataset.addr, placeName, true);
     };
   } catch(e) {
     console.warn('Name search error:', e);
     res.style.display = 'none';
+    res.innerHTML = '';
+    renderManualRow('empty');
   }
 }
 
@@ -3594,8 +4389,10 @@ function nominatimTypeToCuisine(cls, type) {
   return '';
 }
 
-async function selectPlaceNominatim(lat, lng, address, guessedName) {
+async function selectPlaceNominatim(lat, lng, address, guessedName, fromNameSearch) {
   document.getElementById('placeResults').style.display = 'none';
+  // Picking in step 1 moves the sheet on; picking inside the pin block does not.
+  if (fromNameSearch) goPicked();
   const shortAddr = address || '';
   document.getElementById('mPlaceSearch').value = shortAddr;
   setPinFromCoords(lat, lng, guessedName || shortAddr);
@@ -3638,9 +4435,14 @@ async function selectPlaceNominatim(lat, lng, address, guessedName) {
     }
   } catch(e) { console.warn('Reverse geocode error:', e); }
 
-  // Auto-fill area
-  reverseGeocodeArea(lat, lng);
+  // Auto-fill area, then refresh the picked card so the area chip appears
+  Promise.resolve(reverseGeocodeArea(lat, lng)).then(() => {
+    renderPickedCard();
+    renderCatChips();
+    renderCuisineChips();
+  });
 
+  if (fromNameSearch) renderPickedCard();
   showStatus('Location pinned - fields auto-filled');
 }
 
@@ -3681,7 +4483,7 @@ function setPinFromCoords(lat, lng, name) {
     if (miniMapInstance) { miniMapInstance.remove(); miniMapInstance = null; miniMapMarker = null; }
 
     miniMapInstance = L.map(mapDiv, { zoomControl: false, attributionControl: false }).setView(pos, 15);
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(miniMapInstance);
+    L.tileLayer(DARK_TILE_URL, DARK_TILE_OPTS).addTo(miniMapInstance);
 
     const icon = L.divIcon({
       className: '',
@@ -4035,12 +4837,41 @@ function removePhoto() {
 // ---- MAP VIEW ----
 let mapInstance = null;
 let mapMarkers = [];
+let mapClusterGroup = null;
 
 let _mapAllSpots = [];
+// Second chip row under the map header: Bar, Italian, Coffee, and so on.
+let _mapSubCats = [];
+
+function buildMapSubChips() {
+  const row = document.getElementById('mapSubChips');
+  if (!row) return;
+  const keys = Array.from(new Set(_mapAllSpots.map(sp => sp.cat)))
+    .filter(k => CAT_MAP[k] && CAT_MAP[k].parent)
+    .sort((a, b) => catLabel(a).localeCompare(catLabel(b)));
+  if (!keys.length) {
+    row.innerHTML = '';
+    row.style.display = 'none';
+    return;
+  }
+  row.style.display = 'flex';
+  row.innerHTML = keys.map(k =>
+    '<button class="map-chip' + (_mapSubCats.includes(k) ? ' on' : '') + '" type="button"' +
+    ' data-sub="' + htmlAttr(k) + '" style="--chip-color:' + catColor(k) + '"' +
+    ' onclick="toggleMapSubCat(this.dataset.sub)"><span class="dot"></span>' +
+    htmlText(catLabel(k)) + '</button>'
+  ).join('');
+}
+
+function toggleMapSubCat(key) {
+  toggleInArray(_mapSubCats, key);
+  filterMapSpots();
+}
 
 function openMapView() {
   history.pushState({ modal: 'map' }, '');
   _mapAllSpots = getFilteredList();
+  _mapSubCats = [];
   document.getElementById('mapView').classList.add('open');
 
   // Populate location filter
@@ -4049,6 +4880,7 @@ function openMapView() {
   locSelect.innerHTML = '<option value="All">All areas</option>' +
     locs.map(l => `<option value="${htmlAttr(l)}">📍 ${htmlText(l)}</option>`).join('');
 
+  buildMapSubChips();
   filterMapSpots();
 }
 
@@ -4061,10 +4893,12 @@ function filterMapSpots() {
       if (cat === 'food' && !isFood(s.cat)) return false;
       if (cat !== 'food' && s.cat !== cat) return false;
     }
+    if (_mapSubCats.length && !_mapSubCats.includes(s.cat)) return false;
     if (loc !== 'All' && (s.area||s.location) !== loc) return false;
     if (q && !`${s.name} ${s.location||''}`.toLowerCase().includes(q)) return false;
     return true;
   });
+  buildMapSubChips();
   const pinned = filtered.filter(s => s.lat && s.lng);
   document.getElementById('mapCount').textContent = pinned.length + ' pinned · ' + (filtered.length - pinned.length) + ' unpinned';
   renderMapSpotList(pinned, filtered.filter(s => !s.lat || !s.lng));
@@ -4130,14 +4964,13 @@ function _renderLeafletMap(spots) {
   const unpinned = spots.filter(s => !s.lat || !s.lng);
 
   if (mapInstance) { mapInstance.remove(); mapInstance = null; }
+  mapClusterGroup = null;
 
   const center = pinned.length ? [pinned[0].lat, pinned[0].lng] : [45.5051, -122.6750];
   const map = L.map(container, { zoomControl: true }).setView(center, pinned.length ? 12 : 11);
   mapInstance = map;
 
-  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    attribution: '&copy; OpenStreetMap contributors', maxZoom: 19
-  }).addTo(map);
+  L.tileLayer(DARK_TILE_URL, Object.assign({ attribution: DARK_TILE_ATTRIB }, DARK_TILE_OPTS)).addTo(map);
 
   if (pinned.length === 0) {
     // Show message overlay on map
@@ -4147,23 +4980,35 @@ function _renderLeafletMap(spots) {
     container.appendChild(div);
   }
 
+  // Amber cluster bubbles; falls back to loose markers if the plugin is blocked.
+  const cluster = typeof L.markerClusterGroup === 'function'
+    ? L.markerClusterGroup({
+        showCoverageOnHover: false,
+        spiderfyOnMaxZoom: true,
+        maxClusterRadius: 52,
+        iconCreateFunction: c => {
+          const n = c.getChildCount();
+          const size = n < 10 ? 36 : n < 50 ? 44 : 52;
+          return L.divIcon({
+            className: 'spot-cluster',
+            html: '<span>' + n + '</span>',
+            iconSize: [size, size],
+            iconAnchor: [size / 2, size / 2]
+          });
+        }
+      })
+    : null;
+  mapClusterGroup = cluster;
+  if (cluster) map.addLayer(cluster);
+
   pinned.forEach((s, i) => {
     const icon = L.divIcon({
       className: '',
       html: `<div style="width:16px;height:16px;border-radius:50%;background:${catColor(s.cat)};border:2px solid #0f0e0d;box-shadow:0 2px 6px rgba(0,0,0,0.5);"></div>`,
       iconSize: [16, 16], iconAnchor: [8, 8]
     });
-    const mUrl = s.lat && s.lng
-      ? `https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lng}`
-      : s.location ? `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(s.location)}` : null;
-    const infoContent = `
-      <div style="background:#1a1916;padding:10px 12px;border-radius:8px;color:#f0ede6;font-family:'DM Sans',sans-serif;max-width:220px;">
-        <div style="font-weight:500;font-size:0.92rem;margin-bottom:3px;">${htmlText(s.name)}</div>
-        ${s.location ? `<div style="font-size:0.76rem;margin-bottom:3px;">${mUrl ? `<a href="${mUrl}" target="_blank" style="color:#e8b84b;text-decoration:none;">📍 ${htmlText(s.location)}</a>` : `<span style="color:#7a776e;">📍 ${htmlText(s.location)}</span>`}</div>` : ''}
-        ${s.note ? `<div style="font-size:0.78rem;color:#7a776e;margin-bottom:4px;">${htmlText(s.note)}</div>` : ''}
-        ${s.link ? `<a href="${htmlAttr(s.link)}" target="_blank" style="font-size:0.74rem;color:#e8b84b;">Open link 🔗</a>` : ''}
-      </div>`;
-    const marker = L.marker([s.lat, s.lng], { icon }).addTo(map).bindPopup(infoContent);
+    const marker = L.marker([s.lat, s.lng], { icon }).bindPopup(mapPopupHtml(s));
+    if (cluster) cluster.addLayer(marker); else marker.addTo(map);
     mapMarkers[i] = marker;
   });
 
@@ -4180,22 +5025,146 @@ function _renderLeafletMap(spots) {
   renderMapSpotList(pinned, unpinned);
 }
 
+// Pin popup: name, a tappable address, then Directions and Open.
+function mapPopupHtml(s) {
+  const dirUrl = s.lat && s.lng
+    ? 'https://www.google.com/maps/dir/?api=1&destination=' + s.lat + ',' + s.lng
+    : s.location
+      ? 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(s.location)
+      : '';
+  const placeUrl = s.lat && s.lng
+    ? 'https://www.google.com/maps/search/?api=1&query=' + s.lat + ',' + s.lng
+    : s.location
+      ? 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(s.location)
+      : '';
+  const openUrl = s.link || placeUrl;
+  const addr = s.location || s.area || '';
+  return '<div class="map-pop" style="--pop-color:' + catColor(s.cat) + '">' +
+    '<div class="map-pop-cat">' + htmlText(catLabel(s.cat)) + '</div>' +
+    '<div class="map-pop-name">' + htmlText(s.name) + '</div>' +
+    (addr
+      ? (placeUrl
+          ? '<a class="map-pop-addr" href="' + placeUrl + '" target="_blank" rel="noopener">' +
+            '<svg class="ui-icon"><use href="#i-pin"></use></svg><span>' + htmlText(addr) + '</span></a>'
+          : '<span class="map-pop-addr static"><svg class="ui-icon"><use href="#i-pin"></use></svg><span>' +
+            htmlText(addr) + '</span></span>')
+      : '') +
+    (s.note ? '<div class="map-pop-note">' + htmlText(s.note) + '</div>' : '') +
+    '<div class="map-pop-btns">' +
+      (dirUrl
+        ? '<a class="map-pop-btn primary" href="' + dirUrl + '" target="_blank" rel="noopener">' +
+          '<svg class="ui-icon"><use href="#i-map"></use></svg>Directions</a>'
+        : '') +
+      (openUrl
+        ? '<a class="map-pop-btn" href="' + htmlAttr(openUrl) + '" target="_blank" rel="noopener">' +
+          '<svg class="ui-icon"><use href="#i-link"></use></svg>Open</a>'
+        : '') +
+    '</div>' +
+  '</div>';
+}
+
 function focusMarker(i) {
   if (!mapInstance || !mapMarkers[i]) return;
   const marker = mapMarkers[i];
   mapInstance.panTo(marker.getLatLng());
   mapInstance.setZoom(15);
-  marker.openPopup();
+  // A clustered pin has to be unclustered before its popup can open.
+  if (mapClusterGroup && typeof mapClusterGroup.zoomToShowLayer === 'function') {
+    mapClusterGroup.zoomToShowLayer(marker, () => marker.openPopup());
+  } else {
+    marker.openPopup();
+  }
+}
+
+// ---- SWIPE GESTURES ----
+// Right = toggle Been, left = toggle Want to go, with a coloured reveal behind
+// the card. The axis is locked only once the finger has clearly moved sideways,
+// so vertical scrolling and ordinary taps are untouched.
+const SWIPE_COMMIT = 72;   // px before the action fires
+const SWIPE_MAX    = 132;  // px the card can travel
+let _swipe = null;
+let _swipeBlockClick = false;
+
+function paintSwipe(st) {
+  const been = st.wrap.querySelector('.reveal-been');
+  const want = st.wrap.querySelector('.reveal-want');
+  st.card.style.setProperty('transform', 'translateX(' + st.dx + 'px)', 'important');
+  const p = Math.min(1, Math.abs(st.dx) / SWIPE_COMMIT);
+  if (been) been.style.opacity = st.dx > 0 ? p : 0;
+  if (want) want.style.opacity = st.dx < 0 ? p : 0;
+  st.wrap.classList.toggle('will-commit', Math.abs(st.dx) >= SWIPE_COMMIT);
+}
+
+function resetSwipe(st) {
+  st.card.style.removeProperty('transform');
+  st.wrap.classList.remove('swiping', 'will-commit');
+  const been = st.wrap.querySelector('.reveal-been');
+  const want = st.wrap.querySelector('.reveal-want');
+  if (been) been.style.opacity = 0;
+  if (want) want.style.opacity = 0;
+}
+
+function onSwipeStart(e) {
+  if (_swipe || e.touches.length !== 1) return;
+  const card = e.target.closest('.spot-card');
+  const wrap = card && card.closest('.swipe-wrap');
+  if (!card || !wrap) return;
+  _swipe = {
+    wrap, card, id: wrap.dataset.id,
+    x0: e.touches[0].clientX, y0: e.touches[0].clientY,
+    dx: 0, axis: null
+  };
+}
+
+function onSwipeMove(e) {
+  if (!_swipe) return;
+  const dx = e.touches[0].clientX - _swipe.x0;
+  const dy = e.touches[0].clientY - _swipe.y0;
+
+  if (!_swipe.axis) {
+    if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;   // still a tap
+    if (Math.abs(dx) <= Math.abs(dy) * 1.4) { _swipe = null; return; }  // vertical - let it scroll
+    _swipe.axis = 'x';
+    _swipe.wrap.classList.add('swiping');
+  }
+
+  e.preventDefault();   // only after the horizontal lock, so scroll still works
+  _swipe.dx = Math.max(-SWIPE_MAX, Math.min(SWIPE_MAX, dx));
+  paintSwipe(_swipe);
+}
+
+function onSwipeEnd() {
+  const st = _swipe;
+  _swipe = null;
+  if (!st || st.axis !== 'x') return;
+  const dx = st.dx;
+  resetSwipe(st);
+  _swipeBlockClick = true;   // the gesture must not also open the editor
+  setTimeout(() => { _swipeBlockClick = false; }, 400);
+  if (dx >= SWIPE_COMMIT) toggleBeen(st.id);
+  else if (dx <= -SWIPE_COMMIT) toggleWant(st.id);
+}
+
+function wireSwipe() {
+  const grid = document.getElementById('grid');
+  if (!grid || grid.dataset.swipeWired) return;
+  grid.dataset.swipeWired = 'true';
+  grid.addEventListener('touchstart', onSwipeStart, { passive: true });
+  grid.addEventListener('touchmove', onSwipeMove, { passive: false });
+  grid.addEventListener('touchend', onSwipeEnd, { passive: true });
+  grid.addEventListener('touchcancel', () => { if (_swipe) { resetSwipe(_swipe); _swipe = null; } }, { passive: true });
 }
 
 // Tapping the card body (outside any button/link/data-action element) opens edit
 function handleCardClick(e, id) {
+  if (_swipeBlockClick) return;
   if (e.target.closest('[data-action], a, button')) return;
   openEdit(id);
 }
 
 // grid delegation
 document.getElementById('grid').addEventListener('click', e => {
+  if (_swipeBlockClick) return;
   const el = e.target.closest('[data-action]');
   if (!el) return;
   const { action, id, n, cuisine } = el.dataset;
@@ -4305,7 +5274,7 @@ document.addEventListener('click', e => {
     const m = document.getElementById('customSortMenu');
     if (m) m.style.display = 'none';
   }
-  if (!e.target.closest('#mName') && !e.target.closest('#nameResults')) {
+  if (!e.target.closest('#addSearchInput') && !e.target.closest('#nameResults')) {
     const nr = document.getElementById('nameResults'); if(nr) nr.style.display='none';
   }
 });
@@ -4325,6 +5294,10 @@ window.addEventListener('popstate', () => {
 
 // Init
 wireFilterDrawer();
+wireSwipe();
+wireSheetDrag();
+renderManualRow('idle');
+renderWhoDots();
 loadCustomCats();
 loadFromSupabase();
 
@@ -6393,6 +7366,1497 @@ header.topbar {
   }
 }
 /* ===== END VISUAL OVERRIDES ===== */
+
+/* ======================================================================
+   MOBILE-FIRST REDESIGN  (step 1: home top strip + who dots)
+   ====================================================================== */
+
+/* --- A / K avatar dots in the header --- */
+.who-dots {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex: 0 0 auto;
+  align-self: center;
+}
+
+.who-dot {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted);
+  font-family: 'DM Sans', sans-serif;
+  font-size: 0.72rem !important;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  transition: color 160ms ease, border-color 160ms ease, background 160ms ease, box-shadow 160ms ease;
+}
+
+.who-dot:hover {
+  color: var(--text);
+  border-color: rgba(239, 196, 90, 0.4);
+}
+
+.who-dot.active {
+  color: #151006;
+  border-color: transparent;
+  background: linear-gradient(180deg, #f4cf74, #dcae3f);
+  box-shadow: 0 4px 14px rgba(239, 196, 90, 0.28);
+}
+
+/* --- Slim "Tonight's pick" strip (mobile only) --- */
+.tonight-strip {
+  display: none;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background:
+    linear-gradient(150deg, rgba(239, 196, 90, 0.09), transparent 58%),
+    var(--panel);
+  box-shadow: var(--shadow);
+}
+
+.strip-main {
+  min-width: 0;
+}
+
+.strip-label {
+  color: var(--gold);
+  font-size: 0.62rem;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.strip-name {
+  margin-top: 3px;
+  color: var(--text);
+  font-family: var(--serif);
+  font-size: 1.22rem;
+  line-height: 1.15;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.strip-address {
+  display: none;
+  align-items: center;
+  gap: 5px;
+  margin-top: 4px;
+  max-width: 100%;
+  color: var(--muted) !important;
+  font-size: 0.74rem;
+  line-height: 1.3;
+  text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+.strip-address span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.strip-address .ui-icon {
+  width: 12px;
+  height: 12px;
+  color: var(--gold);
+  flex: 0 0 auto;
+}
+
+.strip-address:active,
+.strip-address:hover {
+  color: var(--gold) !important;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.strip-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 0 0 auto;
+}
+
+.strip-edit {
+  width: 38px;
+  height: 38px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--soft);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.strip-spin {
+  height: 38px;
+  padding: 0 15px;
+  border: 1px solid rgba(239, 196, 90, 0.5);
+  border-radius: 999px;
+  background: linear-gradient(180deg, #f1ca6c, #dcae3f);
+  color: #151006;
+  font-family: 'DM Sans', sans-serif;
+  font-size: 0.8rem !important;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  box-shadow: 0 10px 24px rgba(239, 196, 90, 0.2);
+}
+
+.strip-spin .ui-icon {
+  width: 15px;
+  height: 15px;
+}
+
+/* On phones the slim strip replaces the full hero + tonight panel */
+@media (max-width: 760px) {
+  .tonight-strip {
+    display: grid;
+  }
+
+  .feature-grid {
+    display: none !important;
+  }
+
+  .who-dots {
+    align-self: baseline;
+  }
+}
+
+/* Collapsed filter rows were still paying out ~55px of margin and padding
+   above the fold; zero them while the filter bar is closed. */
+#stickyBar:not(.filters-open) #catRow,
+#stickyBar:not(.filters-open) #subCatRow,
+#stickyBar:not(.filters-open) #typeRow,
+#stickyBar:not(.filters-open) #starRow,
+#stickyBar:not(.filters-open) #viewTabs,
+#stickyBar:not(.filters-open) #filterRow {
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+}
+
+/* --- Step 2: stats strip --- */
+.stats-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.stat-tile {
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  min-width: 0;
+}
+
+.stat-label {
+  color: var(--muted);
+  font-size: 0.6rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.stat-value {
+  margin-top: 5px;
+  color: var(--text);
+  font-family: 'Bebas Neue', sans-serif;
+  font-size: 1.65rem;
+  line-height: 1;
+  letter-spacing: 0.03em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stat-value.is-text {
+  font-family: 'DM Sans', sans-serif;
+  font-size: 0.92rem;
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1.15;
+  padding: 2px 0 1px;
+}
+
+.stat-of {
+  color: var(--muted);
+  font-size: 1rem;
+  letter-spacing: 0.02em;
+}
+
+.stat-hint {
+  margin-top: 4px;
+  color: var(--dim);
+  font-size: 0.66rem;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* --- Step 3: card layout, category art, added-by, New badge --- */
+
+/* Category art stands in for a missing photo: a soft wash in the category's
+   colour with its glyph centred - no hard shapes competing with the glyph. */
+.spot-photo.cat-art {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background:
+    radial-gradient(90% 120% at 50% 118%, color-mix(in srgb, var(--card-color, var(--gold)) 40%, transparent), transparent 72%),
+    radial-gradient(70% 90% at 18% 6%, color-mix(in srgb, var(--card-color, var(--gold)) 22%, transparent), transparent 70%),
+    linear-gradient(150deg,
+      color-mix(in srgb, var(--card-color, var(--gold)) 20%, #171310),
+      #121010 62%,
+      #0e0d0b) !important;
+}
+
+.cat-art-icon {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 70px;
+  height: 70px;
+  border-radius: 999px;
+  background: rgba(10, 9, 7, 0.34);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--card-color, var(--gold)) 26%, transparent),
+    0 10px 26px rgba(0, 0, 0, 0.4);
+  font-size: 2rem;
+  line-height: 1;
+  opacity: 0.95;
+  user-select: none;
+  pointer-events: none;
+}
+
+/* The photo covers the glyph; if it fails to load the glyph is already there */
+.spot-photo.has-image img {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+
+/* New badge - the other person added this since my last visit */
+.card-top {
+  align-items: start;
+}
+
+.new-badge {
+  flex: 0 0 auto;
+  align-self: start;
+  padding: 3px 9px;
+  border: 1px solid rgba(239, 196, 90, 0.45);
+  border-radius: 999px;
+  background: rgba(239, 196, 90, 0.14);
+  color: var(--gold);
+  font-size: 0.6rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  box-shadow: 0 0 16px rgba(239, 196, 90, 0.16);
+}
+
+/* "Added by" credit line */
+.card-added {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 15px 0;
+  color: var(--dim);
+  font-size: 0.68rem;
+  letter-spacing: 0.02em;
+}
+
+.who-mini {
+  width: 17px;
+  height: 17px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  background: rgba(239, 196, 90, 0.16);
+  border: 1px solid rgba(239, 196, 90, 0.3);
+  color: var(--gold);
+  font-size: 0.56rem;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+
+.who-mini.who-kaylee {
+  background: rgba(183, 138, 230, 0.16);
+  border-color: rgba(183, 138, 230, 0.32);
+  color: var(--violet);
+}
+
+/* Icon row sits directly under the address, above note and footer */
+.spot-card.card .card-action-row {
+  display: flex !important;
+  align-items: center;
+  gap: 5px !important;
+  padding: 10px 15px 0 !important;
+}
+
+.spot-card.card .card-action-row .icon-btn,
+.spot-card.card .card-action-row .want-btn,
+.spot-card.card .card-action-row .link-btn {
+  width: 32px !important;
+  height: 32px !important;
+  border: 1px solid var(--line-strong) !important;
+  border-radius: 999px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  background: rgba(255, 255, 255, 0.035) !important;
+  color: var(--soft) !important;
+  padding: 0 !important;
+}
+
+.spot-card.card .card-action-row .fav-btn-card.on {
+  color: var(--rose) !important;
+  border-color: rgba(228, 118, 121, 0.36) !important;
+  background: rgba(228, 118, 121, 0.1) !important;
+  opacity: 1 !important;
+}
+
+.spot-card.card .card-action-row .want-btn.on {
+  color: #e8784b !important;
+  border-color: rgba(232, 120, 75, 0.36) !important;
+  background: rgba(232, 120, 75, 0.1) !important;
+  opacity: 1 !important;
+}
+
+/* Footer: stars, then the category tag and Been? */
+.spot-card.card .card-footer {
+  padding: 12px 15px 14px !important;
+}
+
+.spot-card.card .card-badges {
+  align-items: center;
+  gap: 7px;
+}
+
+/* --- Step 4: swipe to mark Been / Want --- */
+.swipe-wrap {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  border-radius: var(--radius);
+  touch-action: pan-y;
+  /* visible so the card's hover lift isn't clipped; the reveals carry their own
+     radius, and the page already blocks horizontal overflow */
+  overflow: visible;
+}
+
+.swipe-wrap > .spot-card {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  position: relative;
+  z-index: 1;
+  transition: transform 190ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.swipe-wrap.swiping > .spot-card {
+  transition: none;
+}
+
+.swipe-reveal {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 20px;
+  border-radius: var(--radius);
+  opacity: 0;
+  pointer-events: none;
+  font-family: 'DM Sans', sans-serif;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  transition: opacity 120ms linear;
+}
+
+.swipe-reveal .ui-icon {
+  width: 19px;
+  height: 19px;
+  stroke-width: 2.2;
+}
+
+/* Swipe right -> Been (green, revealed from the left edge) */
+.reveal-been {
+  justify-content: flex-start;
+  background: linear-gradient(90deg, rgba(131, 201, 141, 0.3), rgba(131, 201, 141, 0.05) 72%);
+  color: var(--green);
+}
+
+/* Swipe left -> Want to go (amber, revealed from the right edge) */
+.reveal-want {
+  justify-content: flex-end;
+  background: linear-gradient(270deg, rgba(239, 196, 90, 0.3), rgba(239, 196, 90, 0.05) 72%);
+  color: var(--gold);
+}
+
+.swipe-wrap.will-commit .swipe-reveal {
+  opacity: 1 !important;
+}
+
+.swipe-wrap.will-commit .reveal-been {
+  background: linear-gradient(90deg, rgba(131, 201, 141, 0.44), rgba(131, 201, 141, 0.1) 78%);
+}
+
+.swipe-wrap.will-commit .reveal-want {
+  background: linear-gradient(270deg, rgba(239, 196, 90, 0.44), rgba(239, 196, 90, 0.1) 78%);
+}
+
+/* A swipe in progress must not fight the hover lift */
+.swipe-wrap.swiping > .spot-card:hover {
+  transform: none;
+}
+
+/* The wrapper is the grid item now, so list mode measures from the card */
+.list-mode .swipe-wrap {
+  display: block;
+}
+
+/* --- Step 5: undo toast --- */
+.undo-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(22px + env(safe-area-inset-bottom, 0px));
+  z-index: 190;
+  transform: translate(-50%, 14px);
+  display: none;
+  align-items: center;
+  gap: 14px;
+  max-width: calc(100vw - 28px);
+  padding: 10px 10px 10px 18px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: rgba(26, 24, 19, 0.97);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  color: var(--text);
+  font-family: 'DM Sans', sans-serif;
+  font-size: 0.84rem;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 180ms ease, transform 180ms ease;
+}
+
+.undo-toast.open {
+  display: flex;
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.undo-btn {
+  padding: 7px 16px;
+  border: 1px solid rgba(239, 196, 90, 0.45);
+  border-radius: 999px;
+  background: rgba(239, 196, 90, 0.14);
+  color: var(--gold);
+  font-family: 'DM Sans', sans-serif;
+  font-size: 0.78rem !important;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.undo-btn:hover {
+  background: rgba(239, 196, 90, 0.22);
+}
+
+@media (max-width: 760px) {
+  /* clear the bottom nav bar */
+  .undo-toast {
+    bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* --- Step 6: "skip the rating" link in the Been popup --- */
+.been-skip-link {
+  width: 100%;
+  margin-top: 10px;
+  padding: 4px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-family: 'DM Sans', sans-serif;
+  font-size: 0.78rem !important;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.been-skip-link:hover {
+  color: var(--gold);
+}
+
+/* ======================================================================
+   Steps 7-9: the Add / Edit bottom sheet
+   ====================================================================== */
+
+/* The sheet itself: grabbable handle on top, Save pinned to the bottom.
+   The grip supplies the sheet's top padding - a sticky box can't be pulled
+   above the scrollport with a negative margin, it just paints over whatever
+   follows it. */
+.modal {
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  border-radius: 20px 20px 0 0 !important;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sheet-grip {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  margin: 0 -18px 10px;
+  padding: 15px 0 11px;
+  background: var(--panel-solid);
+  cursor: grab;
+  touch-action: none;
+}
+
+.sheet-grip .modal-handle {
+  width: 44px;
+  height: 5px;
+  margin: 0 auto;
+  border-radius: 999px;
+  background: rgba(242, 237, 228, 0.22);
+}
+
+.sheet-hint {
+  margin: -6px 0 16px;
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+
+.field-hint {
+  margin-top: 5px;
+  color: var(--dim);
+  font-size: 0.7rem;
+  line-height: 1.4;
+}
+
+.label-note {
+  color: var(--muted);
+  font-size: 0.65rem;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+/* step 1 search box */
+.sheet-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 48px;
+  padding: 0 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: rgba(12, 11, 9, 0.5);
+}
+
+.sheet-search:focus-within {
+  border-color: rgba(239, 196, 90, 0.5);
+}
+
+.sheet-search svg {
+  color: var(--muted);
+  flex: 0 0 auto;
+}
+
+.sheet-search input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0 !important;
+  outline: 0 !important;
+  background: transparent !important;
+  color: var(--text) !important;
+  padding: 0 !important;
+}
+
+.sheet-search-clear {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--muted);
+  font-size: 0.7rem !important;
+  cursor: pointer;
+}
+
+/* search results: name once, address underneath */
+.place-results {
+  display: none;
+  margin-top: 8px;
+  max-height: 260px;
+  overflow-y: auto;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: rgba(12, 11, 9, 0.6);
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
+.place-row {
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--line);
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+
+.place-row:last-child {
+  border-bottom: 0;
+}
+
+.place-row:hover,
+.place-row:active {
+  background: rgba(239, 196, 90, 0.07);
+}
+
+.place-row-name {
+  color: var(--text);
+  font-size: 0.92rem;
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+.place-row-addr {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 0.76rem;
+  line-height: 1.35;
+}
+
+/* "Add manually" - always there, promoted when nothing matched */
+.manual-row {
+  margin-top: 10px;
+}
+
+.manual-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 2px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-family: 'DM Sans', sans-serif;
+  font-size: 0.84rem !important;
+  cursor: pointer;
+}
+
+.manual-link .ui-icon {
+  width: 15px;
+  height: 15px;
+  color: var(--gold);
+}
+
+.manual-link:hover {
+  color: var(--gold);
+}
+
+.manual-row.empty {
+  margin-top: 14px;
+}
+
+.manual-primary {
+  width: 100%;
+  padding: 14px;
+  border: 1px solid rgba(239, 196, 90, 0.5);
+  border-radius: var(--radius);
+  background: linear-gradient(180deg, #f1ca6c, #dcae3f);
+  color: #151006;
+  font-family: 'DM Sans', sans-serif;
+  font-size: 0.9rem !important;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 12px 30px rgba(239, 196, 90, 0.18);
+}
+
+/* step 2: the place that was picked */
+.picked-card {
+  display: none;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: start;
+  margin-bottom: 16px;
+  padding: 14px;
+  border: 1px solid rgba(131, 201, 141, 0.3);
+  border-radius: var(--radius);
+  background: rgba(131, 201, 141, 0.07);
+}
+
+.picked-card.open {
+  display: grid;
+}
+
+.picked-check {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(131, 201, 141, 0.18);
+  border: 1px solid rgba(131, 201, 141, 0.42);
+  color: var(--green);
+}
+
+.picked-check .ui-icon {
+  width: 14px;
+  height: 14px;
+  stroke-width: 2.6;
+}
+
+.picked-body {
+  min-width: 0;
+}
+
+.picked-name {
+  color: var(--text);
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.picked-addr {
+  display: none;
+  margin-top: 4px;
+  color: var(--muted) !important;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  text-decoration: none;
+}
+
+.picked-addr:hover {
+  color: var(--gold) !important;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.picked-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 9px;
+}
+
+.picked-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted);
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.picked-chip .ui-icon {
+  width: 11px;
+  height: 11px;
+}
+
+.picked-chip.on {
+  border-color: rgba(131, 201, 141, 0.36);
+  background: rgba(131, 201, 141, 0.1);
+  color: var(--green);
+}
+
+.picked-edit {
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--soft);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+/* step 2: hand-typed fields */
+#manualFields {
+  display: none;
+}
+
+#manualFields.open {
+  display: block;
+}
+
+.input-with-btn {
+  display: flex;
+  gap: 8px;
+}
+
+.input-with-btn input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.paste-btn {
+  flex: 0 0 auto;
+  padding: 0 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: rgba(255, 255, 255, 0.045);
+  color: var(--soft);
+  font-family: 'DM Sans', sans-serif;
+  font-size: 0.8rem !important;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.paste-btn:hover {
+  border-color: rgba(239, 196, 90, 0.4);
+  color: var(--gold);
+}
+
+.pin-toggle {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  margin-bottom: 11px;
+  padding: 12px 14px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius);
+  background: none;
+  color: var(--soft);
+  font-family: 'DM Sans', sans-serif;
+  font-size: 0.84rem !important;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pin-toggle .ui-icon {
+  width: 15px;
+  height: 15px;
+  color: var(--gold);
+}
+
+.pin-toggle-note {
+  margin-left: auto;
+  color: var(--dim);
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+}
+
+.pin-toggle.on {
+  border-style: solid;
+  border-color: rgba(239, 196, 90, 0.4);
+  background: rgba(239, 196, 90, 0.07);
+  color: var(--gold);
+}
+
+/* category / cuisine chips */
+.chip-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 3px;
+}
+
+.chip-picker-sub {
+  display: none;
+  margin-top: 9px;
+  padding-top: 9px;
+  border-top: 1px solid var(--line);
+}
+
+.pick-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 13px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.035);
+  color: var(--soft);
+  font-family: 'DM Sans', sans-serif;
+  font-size: 0.78rem !important;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 160ms ease, background 160ms ease, color 160ms ease;
+}
+
+.pick-chip .dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--chip-color, var(--gold));
+  flex: 0 0 auto;
+  opacity: 0.9;
+}
+
+.pick-chip:hover {
+  border-color: color-mix(in srgb, var(--chip-color, var(--gold)) 55%, transparent);
+  color: var(--text);
+}
+
+.pick-chip.on {
+  border-color: color-mix(in srgb, var(--chip-color, var(--gold)) 60%, transparent);
+  background: color-mix(in srgb, var(--chip-color, var(--gold)) 16%, transparent);
+  color: color-mix(in srgb, var(--chip-color, var(--gold)) 82%, white);
+  font-weight: 600;
+}
+
+/* More details */
+.more-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  margin: 6px 0 2px;
+  padding: 13px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: none;
+  color: var(--soft);
+  font-family: 'DM Sans', sans-serif;
+  font-size: 0.84rem !important;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.more-caret {
+  transition: transform 180ms ease;
+  color: var(--muted);
+}
+
+.more-toggle.open .more-caret {
+  transform: rotate(180deg);
+}
+
+.more-details {
+  display: none;
+  padding-top: 4px;
+}
+
+.more-details.open {
+  display: block;
+}
+
+/* Save row pinned to the bottom of the sheet */
+.modal-btns {
+  position: sticky;
+  bottom: 0;
+  z-index: 6;
+  margin: 18px -18px 0 !important;
+  padding: 12px 18px calc(14px + env(safe-area-inset-bottom, 0px)) !important;
+  background: linear-gradient(180deg, rgba(24, 22, 18, 0), var(--panel-solid) 26%);
+  border-top: 1px solid var(--line);
+}
+
+#addStep1 .field {
+  margin-bottom: 0;
+}
+
+/* The bottom nav outranks the overlay, so it would cover the pinned Save.
+   Hide it while the sheet is open (the nav is a later sibling of #modal). */
+#modal.open ~ .mobile-nav {
+  display: none !important;
+}
+
+/* The sheet's own scrolling must not drag the page behind it */
+.modal {
+  overscroll-behavior: contain;
+}
+
+/* --- Step 10: shimmering skeleton cards while loading --- */
+.skeleton-card {
+  min-height: 214px;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+
+.sk {
+  position: relative;
+  overflow: hidden;
+  background: rgba(242, 237, 228, 0.045);
+  border-radius: 6px;
+}
+
+.sk::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg,
+    transparent,
+    rgba(239, 196, 90, 0.11) 45%,
+    rgba(242, 237, 228, 0.06) 55%,
+    transparent);
+  animation: skShimmer 1.4s ease-in-out infinite;
+}
+
+@keyframes skShimmer {
+  to { transform: translateX(100%); }
+}
+
+.sk-photo {
+  height: 132px;
+  border-radius: 0;
+  flex: 0 0 auto;
+}
+
+.sk-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 15px;
+  flex: 1 1 auto;
+}
+
+.sk-line {
+  height: 12px;
+}
+
+.sk-line.w75 { width: 75%; height: 15px; }
+.sk-line.w45 { width: 45%; }
+
+.sk-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.sk-row-end {
+  margin-top: auto;
+}
+
+.sk-dot {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+}
+
+.sk-pill {
+  width: 86px;
+  height: 22px;
+  border-radius: 999px;
+}
+
+.sk-pill.sk-pill-sm {
+  width: 56px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sk::after { animation: none; }
+}
+
+/* ======================================================================
+   Step 11: map - CARTO Dark Matter, amber clusters, sub-chips, pin popup
+   ====================================================================== */
+
+/* second chip row: Bar, Italian, Coffee... */
+.map-sub-chips {
+  display: none;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: nowrap;
+  padding: 8px 12px 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  white-space: nowrap;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  border-bottom: 1px solid var(--line);
+  background: rgba(12, 11, 9, 0.6);
+  flex-shrink: 0;
+}
+
+.map-sub-chips::-webkit-scrollbar {
+  display: none;
+}
+
+.map-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  min-height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.035);
+  color: var(--soft);
+  font-family: 'DM Sans', sans-serif;
+  font-size: 0.72rem !important;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 150ms ease, background 150ms ease, color 150ms ease;
+}
+
+.map-chip .dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--chip-color, var(--gold));
+  flex: 0 0 auto;
+}
+
+.map-chip.on {
+  border-color: color-mix(in srgb, var(--chip-color, var(--gold)) 60%, transparent);
+  background: color-mix(in srgb, var(--chip-color, var(--gold)) 16%, transparent);
+  color: color-mix(in srgb, var(--chip-color, var(--gold)) 84%, white);
+  font-weight: 600;
+}
+
+/* amber cluster bubbles */
+.spot-cluster {
+  display: flex !important;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: radial-gradient(circle at 36% 30%, rgba(244, 207, 116, 0.95), rgba(220, 174, 63, 0.86));
+  border: 2px solid rgba(12, 11, 9, 0.85);
+  box-shadow: 0 0 0 6px rgba(239, 196, 90, 0.16), 0 6px 18px rgba(0, 0, 0, 0.5);
+  color: #151006;
+  font-family: 'DM Sans', sans-serif;
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.marker-cluster,
+.marker-cluster div {
+  background: none !important;
+  border: 0 !important;
+}
+
+/* pin popup */
+.leaflet-popup-content-wrapper {
+  background: var(--panel-solid) !important;
+  border: 1px solid var(--line-strong) !important;
+  border-radius: 12px !important;
+}
+
+.map-pop {
+  width: 228px;
+  padding: 13px 14px 12px;
+  border-left: 3px solid var(--pop-color, var(--gold));
+  border-radius: 10px;
+  font-family: 'DM Sans', sans-serif;
+  color: var(--text);
+}
+
+.map-pop-cat {
+  color: var(--pop-color, var(--gold));
+  font-size: 0.6rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.map-pop-name {
+  margin-top: 4px;
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.22;
+}
+
+.map-pop-addr {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 7px;
+  color: var(--gold) !important;
+  font-size: 0.76rem;
+  line-height: 1.35;
+  text-decoration: none !important;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.map-pop-addr .ui-icon {
+  width: 12px;
+  height: 12px;
+  margin-top: 2px;
+  flex: 0 0 auto;
+}
+
+.map-pop-addr:hover {
+  text-decoration: underline !important;
+  text-underline-offset: 3px;
+}
+
+.map-pop-addr.static {
+  color: var(--muted) !important;
+}
+
+.map-pop-note {
+  margin-top: 7px;
+  color: var(--muted);
+  font-size: 0.76rem;
+  line-height: 1.4;
+}
+
+.map-pop-btns {
+  display: flex;
+  gap: 7px;
+  margin-top: 12px;
+}
+
+.map-pop-btn {
+  flex: 1 1 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.045);
+  color: var(--soft) !important;
+  font-size: 0.74rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-decoration: none !important;
+  white-space: nowrap;
+}
+
+.map-pop-btn .ui-icon {
+  width: 13px;
+  height: 13px;
+}
+
+.map-pop-btn.primary {
+  border-color: rgba(239, 196, 90, 0.5);
+  background: linear-gradient(180deg, #f1ca6c, #dcae3f);
+  color: #151006 !important;
+}
+
+.leaflet-container a.leaflet-popup-close-button {
+  color: var(--muted) !important;
+  padding: 8px 8px 0 0 !important;
+}
+
+.leaflet-control-attribution {
+  background: rgba(12, 11, 9, 0.72) !important;
+  color: var(--muted) !important;
+  font-size: 0.62rem !important;
+}
+
+.leaflet-control-attribution a {
+  color: var(--muted-light) !important;
+}
+
+/* --- Step 12: "Kaylee added X" banner --- */
+.sync-banner {
+  position: fixed;
+  left: 50%;
+  top: 14px;
+  z-index: 195;
+  transform: translate(-50%, -14px);
+  display: none;
+  align-items: center;
+  gap: 9px;
+  max-width: calc(100vw - 28px);
+  padding: 9px 16px;
+  border: 1px solid rgba(131, 201, 141, 0.42);
+  border-radius: 999px;
+  background: rgba(20, 34, 24, 0.96);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  color: var(--green);
+  font-family: 'DM Sans', sans-serif;
+  font-size: 0.8rem;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 200ms ease, transform 200ms ease;
+}
+
+.sync-banner.open {
+  display: flex;
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.sync-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--green);
+  flex: 0 0 auto;
+  box-shadow: 0 0 0 4px rgba(131, 201, 141, 0.16);
+}
+
+/* --- Step 14: empty state --- */
+.empty-state {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 64px 22px 72px;
+  text-align: center;
+}
+
+.empty-art {
+  font-size: 2.6rem;
+  line-height: 1;
+  opacity: 0.55;
+  filter: grayscale(0.35);
+}
+
+.empty-title {
+  color: var(--text);
+  font-family: 'Bebas Neue', sans-serif;
+  font-size: 1.9rem;
+  letter-spacing: 0.09em;
+  line-height: 1;
+}
+
+.empty-sub {
+  max-width: 320px;
+  color: var(--muted);
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+
+.empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 9px;
+  margin-top: 8px;
+}
+
+.empty-btn {
+  min-height: 44px;
+  padding: 0 22px;
+  border: 1px solid rgba(239, 196, 90, 0.5);
+  border-radius: 999px;
+  background: linear-gradient(180deg, #f1ca6c, #dcae3f);
+  color: #151006;
+  font-family: 'DM Sans', sans-serif;
+  font-size: 0.86rem !important;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 12px 30px rgba(239, 196, 90, 0.18);
+}
+
+.empty-btn.ghost {
+  border-color: var(--line-strong);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--soft);
+  box-shadow: none;
+}
+
+/* --- Step 15: entrance animation + glow on the active filter chip --- */
+
+/* the swipe wrapper is the grid item now, so it carries the entrance */
+.spots-grid > .swipe-wrap {
+  animation: cardEnter 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.spots-grid > .swipe-wrap > .card,
+.grid .card {
+  animation: none !important;
+}
+
+.spots-grid > .swipe-wrap:nth-child(1)    { animation-delay: 0.00s; }
+.spots-grid > .swipe-wrap:nth-child(2)    { animation-delay: 0.04s; }
+.spots-grid > .swipe-wrap:nth-child(3)    { animation-delay: 0.08s; }
+.spots-grid > .swipe-wrap:nth-child(4)    { animation-delay: 0.12s; }
+.spots-grid > .swipe-wrap:nth-child(5)    { animation-delay: 0.16s; }
+.spots-grid > .swipe-wrap:nth-child(6)    { animation-delay: 0.20s; }
+.spots-grid > .swipe-wrap:nth-child(7)    { animation-delay: 0.24s; }
+.spots-grid > .swipe-wrap:nth-child(8)    { animation-delay: 0.28s; }
+.spots-grid > .swipe-wrap:nth-child(9)    { animation-delay: 0.32s; }
+.spots-grid > .swipe-wrap:nth-child(10)   { animation-delay: 0.36s; }
+.spots-grid > .swipe-wrap:nth-child(n+11) { animation-delay: 0.40s; }
+
+.spots-grid > .skeleton-card {
+  animation: cardEnter 0.3s ease both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spots-grid > .swipe-wrap,
+  .spots-grid > .skeleton-card {
+    animation: none;
+  }
+}
+
+/* soft glow so the live filter is obvious at a glance */
+.chips .chip.selected {
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--chip-color, var(--gold)) 26%, transparent),
+    0 0 18px color-mix(in srgb, var(--chip-color, var(--gold)) 30%, transparent);
+}
+
+.drawer-chip.selected {
+  box-shadow: 0 0 16px color-mix(in srgb, var(--chip-color, var(--gold)) 26%, transparent);
+}
+
+.cat-pill.active,
+.star-pill.active,
+.view-tab.active,
+.filter-panel-btn.active {
+  box-shadow: 0 0 18px rgba(239, 196, 90, 0.26) !important;
+}
+
+.map-chip.on,
+.pick-chip.on {
+  box-shadow: 0 0 16px color-mix(in srgb, var(--chip-color, var(--gold)) 24%, transparent);
+}
 </style>
 
 </body>
