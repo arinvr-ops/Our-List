@@ -1401,8 +1401,9 @@ input, textarea, select {
         <div class="field">
           <label for="mLocation">Address</label>
           <div class="ac-wrap">
-            <input type="text" id="mLocation" placeholder="e.g. 2039 SE Clinton St, Portland" autocomplete="off" autocorrect="off"
-              oninput="acShow(this,'location')" onfocus="acShow(this,'location')" onblur="acBlur()">
+            <input type="text" id="mLocation" placeholder="e.g. 2039 SE Clinton St, Portland" autocomplete="off"
+              autocorrect="off" autocapitalize="off" spellcheck="false" role="combobox" aria-autocomplete="list"
+              oninput="onAddressInput(this)" onfocus="onAddressInput(this)" onblur="acBlur()">
             <div class="ac-list" id="acLocation"></div>
           </div>
           <div class="field-hint">Free text - it saves fine even if we can't find it on a map.</div>
@@ -4303,6 +4304,479 @@ async function autoTagAreas() {
   render();
 }
 
+
+// ---- ADDRESS SEARCH (manual Address field) ----
+// Geoapify autocomplete, Geoapify search and Photon (keyless, sends
+// Access-Control-Allow-Origin: *) in parallel, merged and ranked. Everything
+// stays inside the Oregon / SW Washington rectangle.
+const ADDR_RECT = 'rect:-124.6,41.9,-116.4,46.4';
+const ADDR_BIAS = 'proximity:-122.676,45.523';
+const ADDR_BOX = { w: -124.6, s: 41.9, e: -116.4, n: 46.4 };
+const ADDR_STATE_ABBR = { oregon: 'OR', washington: 'WA' };
+
+const ADDR_ABBREV = {
+  ave: 'avenue', av: 'avenue', st: 'street', str: 'street', blvd: 'boulevard',
+  blv: 'boulevard', dr: 'drive', ln: 'lane', ct: 'court', pl: 'place',
+  rd: 'road', hwy: 'highway', pkwy: 'parkway', pky: 'parkway', ter: 'terrace',
+  cir: 'circle', sq: 'square', trl: 'trail'
+};
+const ADDR_DIRS = { ne: 'NE', nw: 'NW', se: 'SE', sw: 'SW', n: 'N', s: 'S', e: 'E', w: 'W' };
+
+// A city or state tacked on the end makes Geoapify answer with the city when
+// the street itself is misspelled, so one retry drops these.
+const ADDR_LOCALITY_TAIL = new Set(('or ore oregon wa wash washington usa us united states ' +
+  'portland beaverton hillsboro gresham tigard tualatin sherwood wilsonville milwaukie ' +
+  'city oswego lake linn happy valley clackamas canby aurora newberg dundee mcminnville ' +
+  'salem keizer woodburn vancouver camas washougal battle ground ridgefield longview kelso ' +
+  'astoria seaside cannon beach tillamook hood river bend corvallis albany eugene springfield ' +
+  'troutdale fairview wood village sandy estacada molalla silverton stayton sublimity').split(' '));
+
+const ADDR_STREETY = { building: 1, street: 1, amenity: 1 };
+const ADDR_LOCALITY = { suburb: 1, district: 1, neighbourhood: 1, city: 1, town: 1,
+  village: 1, postcode: 1, county: 1, state: 1, country: 1 };
+
+function addrNorm(s) {
+  return String(s || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function expandAddrAbbrev(q) {
+  return String(q).split(/\s+/).map(tok => {
+    const bare = tok.replace(/[.,]+$/, '').toLowerCase();
+    if (ADDR_DIRS[bare]) return ADDR_DIRS[bare];
+    if (ADDR_ABBREV[bare]) return ADDR_ABBREV[bare];
+    return tok;
+  }).join(' ');
+}
+
+function stripLocalityTail(text) {
+  const t = String(text).trim().split(/\s+/);
+  while (t.length > 1) {
+    const last = t[t.length - 1].toLowerCase().replace(/[.,]+$/, '');
+    if (!ADDR_LOCALITY_TAIL.has(last)) break;
+    t.pop();
+  }
+  return t.join(' ');
+}
+
+function addrUrl(kind, q) {
+  if (kind === 'photon') {
+    return 'https://photon.komoot.io/api/?q=' + encodeURIComponent(q) +
+      '&limit=8&lat=45.523&lon=-122.676&bbox=' +
+      [ADDR_BOX.w, ADDR_BOX.s, ADDR_BOX.e, ADDR_BOX.n].join(',') + '&lang=en';
+  }
+  const base = kind === 'autocomplete'
+    ? 'https://api.geoapify.com/v1/geocode/autocomplete'
+    : 'https://api.geoapify.com/v1/geocode/search';
+  return base + '?text=' + encodeURIComponent(q) + '&apiKey=' + GEOAPIFY_KEY +
+    '&limit=8&filter=' + ADDR_RECT + '&bias=' + ADDR_BIAS + '&lang=en';
+}
+
+// A slow endpoint gets cut off so the other two can still answer.
+const ADDR_CALL_TIMEOUT_MS = 5000;
+
+async function callAddrApi(kind, q, signal) {
+  const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+  const stop = () => { if (ctl) try { ctl.abort(); } catch(e) {} };
+  const timer = setTimeout(stop, ADDR_CALL_TIMEOUT_MS);
+  if (signal) {
+    if (signal.aborted) stop();
+    else signal.addEventListener('abort', stop, { once: true });
+  }
+  try {
+    const res = await fetch(addrUrl(kind, q), ctl ? { signal: ctl.signal } : undefined);
+    if (!res.ok) return [];
+    const data = await res.json();
+    try {
+      if (typeof localStorage !== 'undefined' && localStorage.debugGeo === '1')
+        console.log('[geo] ' + kind + ' "' + q + '": ' + JSON.stringify(data));
+    } catch (e) {}
+    const feats = (data && data.features) || [];
+    return feats.map(kind === 'photon' ? photonToAddr : toAddr).filter(inAddrBox);
+  } catch (e) {
+    return [];   // a dead endpoint must not take the others down with it
+  } finally {
+    clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', stop);
+  }
+}
+
+// The rectangle also takes in western Idaho and eastern Washington; keep
+// Oregon and the Washington side of the Columbia west of the Cascades' east edge.
+function inAddrBox(a) {
+  if (!a || !a.formatted) return false;
+  const st = String(a.state || '').toUpperCase();
+  if (st && st !== 'OR' && st !== 'WA') return false;
+  if (a.lat == null || a.lng == null) return true;
+  if (st === 'WA' && a.lng > -120.5) return false;
+  return a.lng >= ADDR_BOX.w && a.lng <= ADDR_BOX.e && a.lat >= ADDR_BOX.s && a.lat <= ADDR_BOX.n;
+}
+
+// "415 Street Name, City, OR 97214": the shape every row with a house number gets,
+// whichever service it came from, so the same house merges and reads the same.
+function cleanAddrLine(hn, street, city, st, zip) {
+  const stateZip = [st, zip].filter(Boolean).join(' ');
+  return [hn + ' ' + street, city, stateZip].filter(Boolean).join(', ');
+}
+
+// Photon speaks OSM; reshape it to the Geoapify fields used everywhere else.
+const PHOTON_TYPE = { house: 'building', street: 'street', locality: 'neighbourhood',
+  district: 'suburb', city: 'city', town: 'city', village: 'city', county: 'county',
+  state: 'state', country: 'country', postcode: 'postcode' };
+
+function photonToAddr(f) {
+  const p = (f && f.properties) || {};
+  const c = (f && f.geometry && f.geometry.coordinates) || [];
+  let type = PHOTON_TYPE[p.type] || 'amenity';
+  if (type === 'building' && !p.housenumber && p.name) type = 'amenity';
+  const city = p.city || p.town || p.village || '';
+  const st = ADDR_STATE_ABBR[String(p.state || '').toLowerCase()] || p.state || '';
+  let formatted;
+  if (p.housenumber && p.street) {
+    formatted = cleanAddrLine(p.housenumber, p.street, city, st, p.postcode);
+  } else {
+    const streetLine = type === 'street' ? (p.name || p.street || '') : (p.street || '');
+    const lead = type === 'amenity' && p.name ? [p.name, streetLine]
+      : type === 'building' || type === 'street' ? [streetLine] : [p.name];
+    formatted = lead.concat([type === 'city' ? '' : city, [st, p.postcode].filter(Boolean).join(' ')])
+      .filter(Boolean).filter((v, i, arr) => arr.indexOf(v) === i).join(', ');
+  }
+  return {
+    formatted: formatted,
+    lat: typeof c[1] === 'number' ? c[1] : null,
+    lng: typeof c[0] === 'number' ? c[0] : null,
+    city: city,
+    state: st,
+    area: p.district || p.locality || city || p.county || '',
+    type: type,
+    housenumber: p.housenumber || '',
+    street: p.street || (type === 'street' ? p.name || '' : ''),
+    rank: 0
+  };
+}
+
+function toAddr(f) {
+  const p = (f && f.properties) || {};
+  const city = p.city || p.town || p.village || '';
+  const st = p.state_code || ADDR_STATE_ABBR[String(p.state || '').toLowerCase()] || '';
+  return {
+    formatted: p.housenumber && p.street
+      ? cleanAddrLine(p.housenumber, p.street, city, st, p.postcode)
+      : String(p.formatted || '').replace(/, United States of America$/, ''),
+    lat: typeof p.lat === 'number' ? p.lat : null,
+    lng: typeof p.lon === 'number' ? p.lon : null,
+    city: city,
+    state: st,
+    area: p.suburb || p.district || p.neighbourhood || p.city || p.town || p.village || p.county || '',
+    type: p.result_type || '',
+    housenumber: p.housenumber || '',
+    street: p.street || '',
+    rank: (p.rank && p.rank.importance) || 0
+  };
+}
+
+// Words that say nothing about which street was meant.
+const ADDR_GENERIC = new Set(Object.keys(ADDR_ABBREV)
+  .concat(Object.keys(ADDR_ABBREV).map(k => ADDR_ABBREV[k]))
+  .concat(Object.keys(ADDR_DIRS))
+  .concat('north south east west northeast northwest southeast southwest suite ste apt unit'.split(' ')));
+const ADDR_DIR_WORDS = { northeast: 'ne', northwest: 'nw', southeast: 'se', southwest: 'sw',
+  north: 'n', south: 's', east: 'e', west: 'w' };
+
+function addrKey(s) {
+  return addrNorm(expandAddrAbbrev(s)).split(' ').map(w => ADDR_DIR_WORDS[w] || w).join(' ');
+}
+
+// Edit distance where swapping two neighbours ("hawthrone") counts as one slip.
+function addrEditDist(a, b) {
+  if (Math.abs(a.length - b.length) > 2) return 9;
+  const d = [];
+  for (let i = 0; i <= a.length; i++) d[i] = [i];
+  for (let j = 0; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1,
+        d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1])
+        d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+    }
+  }
+  return d[a.length][b.length];
+}
+
+function addrWordMatch(w, have) {
+  if (have.has(w)) return 1;
+  if (w.length < 4 || /\d/.test(w)) return 0;
+  const limit = w.length >= 7 ? 2 : 1;
+  for (const h of have) {
+    if (h.length >= 4 && addrEditDist(w, h) <= limit) return 0.85;
+  }
+  return 0;
+}
+
+function addrOverlap(formatted, q) {
+  const have = new Set(addrKey(formatted).split(' '));
+  const want = addrKey(q).split(' ').filter(Boolean);
+  if (!want.length) return 0;
+  let hit = 0;
+  want.forEach(w => { hit += addrWordMatch(w, have); });
+  return hit / want.length;
+}
+
+// Does the row carry the street's own name (not just "Avenue" or "NE")?
+function addrNameHit(a, q) {
+  const words = addrKey(q).split(' ').filter((w, i) =>
+    w && !ADDR_GENERIC.has(w) && !ADDR_LOCALITY_TAIL.has(w) && !(i === 0 && /^\d+$/.test(w)) && !/^\d+$/.test(w));
+  if (!words.length) return true;
+  const have = new Set(addrKey(a.formatted).split(' '));
+  return words.some(w => addrWordMatch(w, have) > 0);
+}
+
+function addrKmFromPortland(a) {
+  if (a.lat == null || a.lng == null) return 0;
+  const dy = (a.lat - 45.523) * 111;
+  const dx = (a.lng + 122.676) * 111 * Math.cos(45.5 * Math.PI / 180);
+  return Math.sqrt(dx * dx + dy * dy);
+}
+
+// A leading house number means the user wants a specific address; otherwise
+// streets and buildings lead and localities sink to the bottom.
+function scoreAddr(a, q) {
+  const startsNum = /^\s*\d/.test(q);
+  const t = a.type;
+  let s = 0;
+  if (startsNum) {
+    if (a.housenumber) s += 120;
+    const num = (String(q).match(/^\s*(\d+)/) || [])[1];
+    if (a.housenumber && String(a.housenumber).split(/[^0-9]/)[0] === num) s += 45;
+    if (t === 'building') s += 25;
+    else if (t === 'amenity') s += 18;
+    else if (t === 'street') s += 12;
+  } else {
+    if (t === 'street') s += 70;
+    else if (t === 'building') s += 40;
+    else if (t === 'amenity') s += 40;
+  }
+  if (ADDR_LOCALITY[t]) s -= 70;
+  if (t === 'state' || t === 'country') s -= 200;
+  if (!addrNameHit(a, q)) s -= 60;
+  s += addrOverlap(a.formatted, q) * 60;
+  s += Math.min(a.rank || 0, 1) * 8;
+  s -= Math.min(addrKmFromPortland(a), 500) * (startsNum ? 0.03 : 0.08);
+  if (!a.lat || !a.lng) s -= 500;
+  return s;
+}
+
+// One row per street per city: Geoapify returns the same boulevard once per
+// postcode, which floods the list with rows a user cannot tell apart.
+function dedupeStreets(list) {
+  const seen = new Set();
+  return list.filter(a => {
+    if (a.type !== 'street' || a.housenumber) return true;
+    const key = addrKey(a.street || String(a.formatted).split(',')[0]) + '|' + addrNorm(a.city);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+// at most one neighbourhood, one city and one state, always after the streets
+function capLocalities(list) {
+  const seen = {};
+  const streets = [], locals = [];
+  list.forEach(a => {
+    const t = a.type;
+    if (!ADDR_LOCALITY[t]) { streets.push(a); return; }
+    const bucket = (t === 'suburb' || t === 'district' || t === 'neighbourhood') ? 'hood'
+      : (t === 'city' || t === 'town' || t === 'village') ? 'city'
+      : (t === 'state' || t === 'country') ? 'state' : 'other';
+    seen[bucket] = (seen[bucket] || 0) + 1;
+    if (seen[bucket] <= 1) locals.push(a);
+  });
+  return streets.concat(locals);
+}
+
+function mergeAddrBatches(batches, q) {
+  const byKey = new Map();
+  (batches || []).forEach(batch => (batch.results || []).forEach(src => {
+    if (!src || !src.formatted) return;
+    const a = Object.assign({}, src);
+    a._bonus = batch.bonus || 0;
+    // the same house from Geoapify and Photon differs only in punctuation or zip
+    const key = a.housenumber && a.street
+      ? 'h|' + addrNorm(a.housenumber) + '|' + addrKey(a.street) + '|' + addrNorm(a.city)
+      : addrKey(a.formatted);
+    const prev = byKey.get(key);
+    if (!prev || (!prev.housenumber && a.housenumber) || (!prev.lat && a.lat)) byKey.set(key, a);
+    else if (a._bonus > prev._bonus) prev._bonus = a._bonus;
+  }));
+  const all = Array.from(byKey.values());
+  all.forEach(a => { a._score = scoreAddr(a, q) + (a._bonus || 0); });
+  all.sort((x, y) => y._score - x._score);
+  return capLocalities(dedupeStreets(all));
+}
+
+// usable = a mappable street-level row that names the street that was typed
+function isAddressy(a, q) {
+  return !!a.lat && !!a.lng && !!ADDR_STREETY[a.type] && (q == null || addrNameHit(a, q));
+}
+
+// Returns [{formatted, lat, lng, city, area, type}]. Each rung of the ladder is
+// only tried when the one before came back thin.
+async function searchAddress(query, opts) {
+  const q = String(query || '').trim();
+  if (q.length < 3) return [];
+  const signal = opts && opts.signal;
+  const stale = () => !!(opts && opts.isStale && opts.isStale());
+
+  const attempts = [q];
+  const expanded = expandAddrAbbrev(q);
+  if (addrNorm(expanded) !== addrNorm(q)) attempts.push(expanded);
+  const stripped = stripLocalityTail(expanded);
+  if (addrNorm(stripped) !== addrNorm(expanded) && stripped.length >= 3) attempts.push(stripped);
+
+  const batches = [];
+  let merged = [];
+  for (let i = 0; i < attempts.length; i++) {
+    if (stale()) return [];
+    const calls = [
+      callAddrApi('autocomplete', attempts[i], signal),
+      callAddrApi('search', attempts[i], signal),
+      callAddrApi('photon', attempts[i], signal)
+    ];
+    // A bare street name ("Main St") matches by text across the whole box, so
+    // Emmett or Eugene can beat Portland; also ask for the metro copy.
+    if (i === 0 && !/^\s*\d/.test(q) && stripLocalityTail(expanded) === expanded) {
+      calls.push(callAddrApi('autocomplete', expanded + ' Portland OR', signal));
+    }
+    const got = await Promise.all(calls);
+    batches.push({ results: [].concat.apply([], got), bonus: (attempts.length - i) * 12 });
+    merged = mergeAddrBatches(batches, q);
+    if (merged.filter(a => isAddressy(a, q)).length >= 3) break;
+  }
+  return merged.slice(0, 8);
+}
+
+// ---- ADDRESS FIELD UI ----
+const ADDR_DEBOUNCE_MS = 250;
+const ADDR_MIN_CHARS = 3;
+let _addrSeq = 0;
+let _addrTimer = null;
+let _addrAbort = null;
+let _addrPickedText = '';
+let _addrResults = [];
+
+function addrListEl() { return document.getElementById('acLocation'); }
+
+function hideAddressList() {
+  const list = addrListEl();
+  if (list) { list.classList.remove('open'); list.innerHTML = ''; }
+}
+
+function showAddressMessage(text, kind) {
+  const list = addrListEl();
+  if (!list) return;
+  list.innerHTML = '<div class="addr-msg ' + (kind || '') + '">' + htmlText(text) + '</div>';
+  list.classList.add('open');
+}
+
+function renderAddressResults(results, q) {
+  const list = addrListEl();
+  if (!list) return;
+  _addrResults = results || [];
+  if (!_addrResults.length) {
+    showAddressMessage('No match. Save as typed', 'addr-none');
+    return;
+  }
+  list.innerHTML = _addrResults.map((a, i) => {
+    // lead line is the street part, second line the city/state tail
+    const bits = String(a.formatted).split(', ');
+    const head = bits.slice(0, bits.length > 2 ? 1 : bits.length).join(', ');
+    const tail = bits.slice(bits.length > 2 ? 1 : bits.length).join(', ')
+      .replace(/, United States of America$/, '');
+    return '<div class="addr-item" data-i="' + i + '" role="option">' +
+      '<div class="addr-line1">' + htmlText(head) + '</div>' +
+      (tail ? '<div class="addr-line2">' + htmlText(tail) + '</div>' : '') +
+      '</div>';
+  }).join('');
+  list.classList.add('open');
+}
+
+function pickAddress(i) {
+  const a = _addrResults[i];
+  if (!a) return;
+  const input = document.getElementById('mLocation');
+  if (input) input.value = a.formatted;
+  _addrPickedText = a.formatted;
+  const areaEl = document.getElementById('mArea');
+  if (areaEl && !areaEl.value.trim() && a.area) areaEl.value = a.area;
+  if (a.lat && a.lng) {
+    try { setPinFromCoords(a.lat, a.lng, a.formatted); } catch(e) { console.warn('pin failed:', e); }
+  }
+  hideAddressList();
+  renderPickedCard();
+}
+
+// Coordinates set by a previous pick must not survive an edit of the text.
+function clearPickedAddressCoords() {
+  const lat = document.getElementById('mLat');
+  const lng = document.getElementById('mLng');
+  if (lat) lat.value = '';
+  if (lng) lng.value = '';
+  const status = document.getElementById('pinStatus');
+  if (status) status.style.display = 'none';
+}
+
+function onAddressInput(input) {
+  const q = String(input.value || '').trim();
+
+  if (_addrPickedText && q !== _addrPickedText) {
+    _addrPickedText = '';
+    clearPickedAddressCoords();
+  }
+
+  if (_addrTimer) clearTimeout(_addrTimer);
+  if (_addrAbort) { try { _addrAbort.abort(); } catch(e) {} _addrAbort = null; }
+
+  if (q.length < ADDR_MIN_CHARS) { hideAddressList(); return; }
+
+  showAddressMessage('Searching...', 'addr-busy');
+  const seq = ++_addrSeq;
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  _addrAbort = controller;
+
+  _addrTimer = setTimeout(async () => {
+    let results = [];
+    try {
+      results = await searchAddress(q, {
+        signal: controller ? controller.signal : undefined,
+        isStale: () => seq !== _addrSeq
+      });
+    } catch (e) {
+      results = [];
+    }
+    if (seq !== _addrSeq) return;   // a newer keystroke already took over
+    renderAddressResults(results, q);
+  }, ADDR_DEBOUNCE_MS);
+}
+
+function wireAddressField() {
+  const list = addrListEl();
+  if (!list || list.dataset.addrWired) return;
+  list.dataset.addrWired = 'true';
+  // mousedown beats the input's blur; touchend covers phones
+  const choose = e => {
+    const row = e.target.closest('.addr-item');
+    if (row) {
+      e.preventDefault();
+      pickAddress(parseInt(row.dataset.i, 10));
+      return;
+    }
+    if (e.target.closest('.addr-none')) { e.preventDefault(); hideAddressList(); }
+  };
+  list.addEventListener('mousedown', choose);
+  list.addEventListener('touchend', choose);
+}
+
 // ---- PLACE SEARCH (Photon) + MINI MAP (Leaflet) ----
 let miniMapInstance = null;
 let miniMapMarker = null;
@@ -5358,7 +5832,7 @@ const AC_OPTS = {
   topcategory: CATS.filter(c => c.parent === null).map(c => c.label),
   subcategory: CATS.filter(c => c.parent === 'food').map(c => c.label),
   cuisine: [],
-  location: LOCATION_OPTS,
+  location: LOCATION_OPTS,   // no longer wired to a field - the Address box now searches live
   collections: ['Date Night','Quick Lunch','Special Occasion','Weekend Vibes','Brunch Club','Happy Hour','Bucket List','With Friends','Just Us','Rainy Day']
 };
 
@@ -5468,6 +5942,7 @@ window.addEventListener('popstate', () => {
 wireFilterDrawer();
 wireSwipe();
 wireSheetDrag();
+wireAddressField();
 wireViewportVars();
 renderManualRow('idle');
 renderWhoDots();
@@ -8985,6 +9460,69 @@ header.topbar {
 .map-pop-btn:not(.primary):hover {
   border-color: #e8b84b;
   color: #e8b84b !important;
+}
+
+/* ======================================================================
+   Address autocomplete (manual Address field)
+   ====================================================================== */
+#acLocation {
+  max-height: 264px;
+  padding: 4px;
+  border-radius: 12px;
+  background: #1b1915;
+  border-color: var(--line-strong);
+  overscroll-behavior: contain;
+}
+
+.addr-item {
+  padding: 10px 12px;
+  border-radius: 9px;
+  cursor: pointer;
+  border-bottom: 1px solid var(--line);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.addr-item:last-child { border-bottom: 0; }
+
+.addr-item:hover,
+.addr-item:active { background: rgba(239, 196, 90, 0.09); }
+
+.addr-line1 {
+  color: var(--text);
+  font-size: 0.9rem;
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+.addr-line2 {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 0.75rem;
+  line-height: 1.3;
+}
+
+.addr-msg {
+  padding: 12px;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.addr-msg.addr-busy::before {
+  content: '';
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  margin-right: 8px;
+  vertical-align: -1px;
+  border: 2px solid rgba(239, 196, 90, 0.25);
+  border-top-color: var(--gold);
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+
+.addr-msg.addr-none {
+  color: var(--soft);
+  cursor: pointer;
 }
 
 .leaflet-control-attribution {
