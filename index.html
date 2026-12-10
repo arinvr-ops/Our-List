@@ -2605,7 +2605,9 @@ function buildTypePills() {
   beenPill.style.cssText = beenOnly
     ? 'background:#0f2318;border-color:#2a6644;color:#4caf78;flex-shrink:0;'
     : 'border-color:#ffffff22;flex-shrink:0;color:var(--muted);';
-  beenPill.textContent = '✓ Been';
+  beenPill.dataset.statusCount = 'been';
+  beenPill.dataset.statusPrefix = '✓ ';
+  beenPill.textContent = '✓ ' + statusLabel('been');
   beenPill.onclick = e => { e.stopPropagation(); toggleBeenOnly(); };
   typeRow.appendChild(beenPill);
 
@@ -2614,7 +2616,9 @@ function buildTypePills() {
   wantPill.style.cssText = wantOnly
     ? 'background:#2a1500;border-color:#e8784b;color:#e8784b;flex-shrink:0;'
     : 'border-color:#ffffff22;flex-shrink:0;color:var(--muted);';
-  wantPill.textContent = '🔥 Want';
+  wantPill.dataset.statusCount = 'want';
+  wantPill.dataset.statusPrefix = '🔥 ';
+  wantPill.textContent = '🔥 ' + statusLabel('want');
   wantPill.onclick = e => { e.stopPropagation(); toggleWantOnly(); };
   typeRow.appendChild(wantPill);
 
@@ -2743,6 +2747,7 @@ function clearFilters() {
   beenOnly = false;
   wantOnly = false;
   favOnly = false;
+  activeSubStatuses = [];
   const favBtn = document.getElementById('favOnlyBtn');
   if (favBtn) favBtn.classList.remove('active-fav');
   document.getElementById('searchInput').value = '';
@@ -2765,14 +2770,16 @@ function renderFilterDrawer() {
 
   const status = document.getElementById('drawerStatusFilters');
   if (status) {
+    const c = statusCounts();
+    const picked = selectedStatuses();
     status.innerHTML = [
-      drawerChip('Want to go', 'flag', 'want', wantOnly, '#e47679'),
-      drawerChip('Favorites', 'flag', 'fav', favOnly, '#e47679'),
-      drawerChip('Been', 'flag', 'been', beenOnly, '#83c98d'),
-      drawerChip('Our List', 'view', 'active', activeView === 'active', '#efc45a'),
-      drawerChip('Worth it', 'view', 'repeats', activeView === 'repeats', '#83c98d'),
-      drawerChip('One & Done', 'view', 'noback', activeView === 'noback', '#e47679'),
-      drawerChip('Decide Later', 'view', 'archive', activeView === 'archive', '#7fb2d9')
+      drawerChip(statusLabel('want', c), 'flag', 'want', wantOnly, '#e47679'),
+      drawerChip(statusLabel('fav', c), 'flag', 'fav', favOnly, '#e47679'),
+      drawerChip(statusLabel('been', c), 'flag', 'been', beenOnly, '#83c98d'),
+      drawerChip(statusLabel('active', c), 'view', 'active', picked.length === 0, '#efc45a'),
+      drawerChip(statusLabel('repeats', c), 'view', 'repeats', picked.includes('repeats'), '#83c98d'),
+      drawerChip(statusLabel('noback', c), 'view', 'noback', picked.includes('noback'), '#e47679'),
+      drawerChip(statusLabel('archive', c), 'view', 'archive', picked.includes('archive'), '#7fb2d9')
     ].join('');
   }
 
@@ -2867,7 +2874,20 @@ function handleDrawerFilter(action, value) {
     activeStar = parseInt(value, 10) || 0;
     document.querySelectorAll('.star-pill').forEach((btn, i) => btn.classList.toggle('active', i === activeStar));
   } else if (action === 'view') {
-    activeView = value || 'active';
+    if (!value || value === 'active') {
+      // Our List: back to the home list, so every status is cleared
+      activeSubStatuses = [];
+      activeView = 'active';
+      beenOnly = wantOnly = favOnly = false;
+      const favBtn = document.getElementById('favOnlyBtn');
+      if (favBtn) favBtn.classList.remove('active-fav');
+      buildTypePills();
+    } else {
+      // a tab pick folds into the multi-select before this one toggles
+      if (activeView !== 'active' && !activeSubStatuses.includes(activeView)) activeSubStatuses.push(activeView);
+      activeView = 'active';
+      toggleInArray(activeSubStatuses, value);
+    }
     document.querySelectorAll('.view-tab').forEach(btn => btn.classList.toggle('active', btn.dataset.view === activeView));
     const sel = document.getElementById('sortSelect');
     if (sel) sel.value = 'view-' + activeView;
@@ -2937,6 +2957,7 @@ function anyFilterActive() {
     || activeLocation !== 'All'
     || activeStar > 0
     || beenOnly || wantOnly || favOnly
+    || activeSubStatuses.length > 0
     || document.getElementById('searchInput').value.trim() !== '';
 }
 
@@ -2954,6 +2975,7 @@ function handleSortChange(sel) {
       b.classList.toggle('active', b.dataset.view === view);
     });
     activeView = view;
+    activeSubStatuses = [];
     render();
   } else {
     render();
@@ -2962,6 +2984,7 @@ function handleSortChange(sel) {
 
 function setView(view, el) {
   activeView = view;
+  activeSubStatuses = [];
   document.querySelectorAll('.view-tab').forEach(b => b.classList.remove('active'));
   el.classList.add('active');
   // Sync dropdown if it has a matching view option
@@ -3555,7 +3578,7 @@ function saveSpot() {
     if (s) {
       Object.assign(s, { name, cat, cuisine, location, area: area||'', note, link: link||'', photo: photo||'', collections: collections||'', stars: modalStars, lat: lat||null, lng: lng||null });
       render();
-      sbFetch('PATCH', 'spots?id=eq.' + editingId, { name, cat, cuisine, location, area: area||'', note, link: link||'', photo: photo||'', collections: collections||'', stars: modalStars, lat: lat||null, lng: lng||null, goback: s.goback||null })
+      sbFetch('PATCH', 'spots?id=eq.' + editingId, { name, cat, cuisine, location, area: area||'', note, link: link||'', photo: photo||'', collections: collections||'', stars: modalStars, lat: lat||null, lng: lng||null, goback: gobackValue(s) })
         .then(() => showStatus('Saved'))
         .catch(() => showStatus('Save failed', true));
     }
@@ -3725,7 +3748,7 @@ function toggleBeen(id) {
   const now = s.been ? new Date().toISOString() : null;
   s.visited_at = now;
   render();
-  sbFetch('PATCH', 'spots?id=eq.' + id, { been: s.been, goback: s.goback || null, visited_at: now }).catch(() => {});
+  sbFetch('PATCH', 'spots?id=eq.' + id, { been: s.been, goback: gobackValue(s), visited_at: now }).catch(() => {});
   // Turning Been off is immediate; turning it on waits for the rating popup.
   if (s.been) _beenPendingUndo = beenRevert(id, was);
   else showUndo('Done.', beenRevert(id, was));
@@ -3807,35 +3830,102 @@ function filterByCuisineTag(cuisine) {
   render();
 }
 
+// ---- STATUS FILTERS ----
+// goback is a boolean column: true = Worth it, false = One & Done,
+// null (or missing) = Decide Later. Worth it + One & Done + Decide Later = Been.
+let activeSubStatuses = [];   // drawer multi-select: 'repeats' | 'noback' | 'archive'
+
+function gobackValue(s) {
+  const g = s ? s.goback : null;
+  if (g === true || g === 'true') return true;
+  if (g === false || g === 'false') return false;
+  return null;
+}
+
+const STATUS_TESTS = {
+  active:  s => !s.been,                                  // Our List: not visited yet
+  been:    s => !!s.been,
+  want:    s => !!s.want,
+  fav:     s => !!s.fav,
+  repeats: s => !!s.been && gobackValue(s) === true,
+  noback:  s => !!s.been && gobackValue(s) === false,
+  archive: s => !!s.been && gobackValue(s) === null
+};
+
+const STATUS_LABELS = { active: 'Our List', been: 'Been', want: 'Want to go', fav: 'Favorites',
+  repeats: 'Worth it', noback: 'One & Done', archive: 'Decide Later' };
+
+// Every status the user has picked, from the drawer, the tabs and the quick toggles.
+function selectedStatuses() {
+  const out = activeSubStatuses.slice();
+  if (activeView !== 'active' && STATUS_TESTS[activeView] && !out.includes(activeView)) out.push(activeView);
+  if (beenOnly) out.push('been');
+  if (wantOnly) out.push('want');
+  if (favOnly) out.push('fav');
+  return out;
+}
+
+// Statuses are OR'd: a spot shows if it matches any picked status.
+// Nothing picked means the home list, spots not visited yet.
+function spotMatchesStatus(s, statuses) {
+  if (!statuses.length) return STATUS_TESTS.active(s);
+  return statuses.some(k => STATUS_TESTS[k] && STATUS_TESTS[k](s));
+}
+
+// Category, type, rating, area and search: AND across groups, OR within each.
+function spotMatchesOtherFilters(s, q) {
+  if (!spotMatchesCategories(s)) return false;
+  if (activeCuisines.length && !activeCuisines.includes(s.cuisine)) return false;
+  if (activeStar === 5 && (s.stars||0) !== 5) return false;
+  if (activeStar > 0 && activeStar < 5 && (s.stars||0) < activeStar) return false;
+  if (activeLocation !== 'All' && (s.area || s.location) !== activeLocation) return false;
+  if (q) {
+    const hay = `${s.name} ${s.cuisine} ${s.cat} ${s.note||''} ${s.location||''}`.toLowerCase();
+    if (!hay.includes(q)) return false;
+  }
+  return true;
+}
+
+function filterQuery() {
+  const el = document.getElementById('searchInput');
+  return el ? el.value.toLowerCase() : '';
+}
+
+// How many spots each status would show with the other filters as they are now,
+// so picking a chip alone always lists exactly the number on it.
+function statusCounts() {
+  const q = filterQuery();
+  const base = db.spots.filter(s => spotMatchesOtherFilters(s, q));
+  const c = {};
+  Object.keys(STATUS_TESTS).forEach(k => { c[k] = base.filter(STATUS_TESTS[k]).length; });
+  return c;
+}
+
+function statusLabel(key, counts) {
+  return STATUS_LABELS[key] + ' (' + (counts ? counts[key] : statusCounts()[key]) + ')';
+}
+
+// Keeps every count shown outside the drawer in step with the list.
+function refreshStatusCounts(counts) {
+  const c = counts || statusCounts();
+  document.querySelectorAll('[data-status-count]').forEach(el => {
+    const k = el.dataset.statusCount;
+    if (c[k] == null) return;
+    el.textContent = (el.dataset.statusPrefix || '') + statusLabel(k, c);
+  });
+  document.querySelectorAll('.view-tab[data-view]').forEach(tab => {
+    const k = tab.dataset.view;
+    if (c[k] == null) return;
+    if (tab.dataset.baseLabel == null) tab.dataset.baseLabel = tab.textContent.trim();
+    tab.textContent = tab.dataset.baseLabel + ' (' + c[k] + ')';
+  });
+}
+
 // ---- RENDER ----
 function getFilteredList() {
-  const q = document.getElementById('searchInput').value.toLowerCase();
-  return db.spots.filter(s => {
-    // VIEW FILTER
-    if (activeView === 'archive') {
-      if (!s.been || s.goback !== null) return false; // archive = been + no decision yet (decide later)
-    } else if (activeView === 'repeats') {
-      if (!s.been || s.goback !== true) return false;
-    } else if (activeView === 'noback') {
-      if (!s.been || s.goback !== false) return false;
-    } else {
-      if (s.been) return false; // active list = unvisited only
-    }
-    // Multi-select: OR within each group, AND across groups.
-    if (!spotMatchesCategories(s)) return false;
-    if (activeCuisines.length && !activeCuisines.includes(s.cuisine)) return false;
-    if (activeStar === 5 && (s.stars||0) !== 5) return false;
-    if (activeStar > 0 && activeStar < 5 && (s.stars||0) < activeStar) return false;
-    if (favOnly && !s.fav) return false;
-    if (beenOnly && !s.been) return false;
-    if (wantOnly && !s.want) return false;
-    if (activeLocation !== 'All' && (s.area || s.location) !== activeLocation) return false;
-    if (q) {
-      const hay = `${s.name} ${s.cuisine} ${s.cat} ${s.note||''} ${s.location||''}`.toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    return true;
-  });
+  const q = filterQuery();
+  const statuses = selectedStatuses();
+  return db.spots.filter(s => spotMatchesStatus(s, statuses) && spotMatchesOtherFilters(s, q));
 }
 
 function spotMapsUrl(s) {
@@ -3855,6 +3945,8 @@ function setLayoutMode(mode, el) {
 // `value` narrows multi-select groups to the one entry being removed.
 function clearChipFilter(kind, value) {
   if (kind === 'view') {
+    if (value) activeSubStatuses = activeSubStatuses.filter(k => k !== value);
+    else activeSubStatuses = [];
     activeView = 'active';
     document.querySelectorAll('.view-tab').forEach(b => b.classList.toggle('active', b.dataset.view === 'active'));
     const sel = document.getElementById('sortSelect');
@@ -3914,17 +4006,18 @@ function renderActiveFilterChips(list) {
   wireActiveFilterChips();
 
   const chips = [];
-  if (activeView !== 'active') {
-    const viewLabels = { repeats: 'Worth it', noback: 'One & Done', archive: 'Decide Later' };
-    chips.push({ kind: 'view', label: viewLabels[activeView] || activeView });
-  }
+  const sc = statusCounts();
+  selectedStatuses().forEach(k => {
+    if (k === 'repeats' || k === 'noback' || k === 'archive')
+      chips.push({ kind: 'view', value: k, label: statusLabel(k, sc) });
+  });
   activeCategories.forEach(k => chips.push({ kind: 'category', value: k, label: catLabel(k), color: catColor(k) }));
   activeCuisines.forEach(t => chips.push({ kind: 'type', value: t, label: t }));
   if (activeLocation !== 'All') chips.push({ kind: 'area', label: activeLocation });
   if (activeStar > 0) chips.push({ kind: 'rating', label: activeStar === 5 ? '5 stars' : `${activeStar}+ stars` });
-  if (favOnly) chips.push({ kind: 'fav', label: 'Favorites' });
-  if (beenOnly) chips.push({ kind: 'been', label: 'Been' });
-  if (wantOnly) chips.push({ kind: 'want', label: 'Want' });
+  if (favOnly) chips.push({ kind: 'fav', label: statusLabel('fav', sc) });
+  if (beenOnly) chips.push({ kind: 'been', label: statusLabel('been', sc) });
+  if (wantOnly) chips.push({ kind: 'want', label: statusLabel('want', sc) });
   const q = document.getElementById('searchInput')?.value.trim();
   if (q) chips.push({ kind: 'search', label: `Search: ${q}` });
 
@@ -4104,11 +4197,12 @@ function updatePreviewPanels(list) {
   }
 
   renderFilterDrawer();
+  refreshStatusCounts();
 }
 
 function render() {
   const sortVal = document.getElementById('sortSelect').value;
-  const sort = activeView === 'repeats' ? 'stars-desc' : sortVal.startsWith('view-') ? 'newest' : sortVal;
+  const sort = (selectedStatuses().length === 1 && selectedStatuses()[0] === 'repeats') ? 'stars-desc' : sortVal.startsWith('view-') ? 'newest' : sortVal;
   let list = getFilteredList();
   if (sort==='newest')       list.sort((a,b)=>new Date(b.created_at||0)-new Date(a.created_at||0));
   else if (sort==='alpha')        list.sort((a,b)=>a.name.localeCompare(b.name));
@@ -4138,7 +4232,9 @@ function render() {
   document.getElementById('totalCount').textContent = `${db.spots.length} spots · ${beens} been · ${favs} ❤`;
   const breakdownEl = document.getElementById('catBreakdown');
   if (breakdownEl) breakdownEl.textContent = catBreakdown;
-  document.getElementById('countBar').textContent = `Showing ${list.length} spot${list.length!==1?'s':''}${activeView !== 'active' ? ' · ' + activeView : ''}`.replace('repeats','worth it').replace('noback','one & done').replace('archive','decide later');
+  const pickedStatuses = selectedStatuses();
+  document.getElementById('countBar').textContent = `Showing ${list.length} spot${list.length!==1?'s':''}` +
+    (pickedStatuses.length ? ' · ' + pickedStatuses.map(k => STATUS_LABELS[k].toLowerCase()).join(' or ') : '');
   // Show/hide clear filters button
   let clearBtn = document.getElementById('clearFiltersBtn');
   if (anyFilterActive()) {
